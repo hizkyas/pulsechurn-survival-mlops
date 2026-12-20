@@ -1,15 +1,19 @@
+import csv
+import io
+
 import numpy as np
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
 from app.ml.pipeline import (
+    assign_risk_tier,
     ensure_loaded,
     explain_customer_shap,
-    simulate_retention_roi,
+    score_batch_rows,
+    simulate_revenue_threshold,
     train_and_save,
 )
-from app.ml.uplift import segment_customer
 
 router = APIRouter(prefix="/api/v1")
 
@@ -25,10 +29,10 @@ class CustomerPredictReq(BaseModel):
     auto_renew: bool = True
 
 
-class RoiSimReq(BaseModel):
-    budget: float = Field(default=15000.0, ge=100, le=1_000_000)
-    offer_cost: float = Field(default=45.0, ge=5, le=2000)
-    ltv_months: int = Field(default=12, ge=3, le=36)
+class ThresholdSimReq(BaseModel):
+    threshold: float = Field(default=0.40, ge=0.05, le=0.95)
+    save_rate: float = Field(default=0.35, ge=0.05, le=0.95)
+    outreach_cost: float = Field(default=45.0, ge=5, le=2000)
 
 
 @router.get("/health", tags=["system"])
@@ -44,11 +48,11 @@ def get_model_card():
 
 
 @router.get("/customers", tags=["customers"])
-def list_customers(segment: str = ""):
+def list_customers(risk_tier: str = ""):
     bundle, _ = ensure_loaded()
     rows = bundle["customers"]
-    if segment:
-        rows = [c for c in rows if c["segment"].lower() == segment.lower()]
+    if risk_tier:
+        rows = [c for c in rows if c["risk_tier"].lower() == risk_tier.lower()]
     return rows
 
 
@@ -79,23 +83,59 @@ def predict_customer(payload: CustomerPredictReq):
         dtype=float,
     )
     churn_prob = float(bundle["churn_model"].predict_proba(x)[0, 1])
-    cate = float(bundle["uplift_model"].predict_cate(x)[0])
-    seg = segment_customer(churn_prob, cate)
+    margin = float(bundle["conformal_margin_90"])
+    xs = bundle["scaler"].transform(x)
+    cluster_id = int(bundle["kmeans"].predict(xs)[0])
+    is_anomaly = bool(bundle["iso_forest"].predict(xs)[0] == -1)
+    arr = round(payload.monthly_spend * 12.0, 2)
+
     return {
         "churn_probability": round(churn_prob, 4),
-        "uplift_cate": round(cate, 4),
-        "segment": seg,
-        "recommended_action": "Send retention offer" if seg == "Persuadable" else "Do not discount",
+        "ci_low": round(max(0.0, churn_prob - margin), 4),
+        "ci_high": round(min(1.0, churn_prob + margin), 4),
+        "risk_tier": assign_risk_tier(churn_prob),
+        "cluster_id": cluster_id,
+        "is_anomaly": is_anomaly,
+        "annual_value": arr,
+        "arr_at_risk": round(arr * churn_prob, 2),
     }
 
 
-@router.post("/simulate-roi", tags=["uplift"])
-def roi_simulation(payload: RoiSimReq):
-    return simulate_retention_roi(
-        budget=payload.budget,
-        offer_cost=payload.offer_cost,
-        ltv_months=payload.ltv_months,
+@router.post("/simulate-threshold", tags=["optimization"])
+def threshold_simulation(payload: ThresholdSimReq):
+    return simulate_revenue_threshold(
+        threshold=payload.threshold,
+        save_rate=payload.save_rate,
+        outreach_cost=payload.outreach_cost,
     )
+
+
+@router.post("/batch-score", tags=["ml"])
+async def batch_score_csv(file: UploadFile = File(...)):
+    raw = (await file.read()).decode("utf-8", errors="replace")
+    reader = csv.DictReader(io.StringIO(raw))
+    required = [
+        "tenure_months",
+        "monthly_spend",
+        "usage_drop_pct",
+        "support_tickets_30d",
+        "nps_score",
+        "seats_active",
+        "is_annual_contract",
+        "auto_renew",
+    ]
+    rows: list[list[float]] = []
+    for row in reader:
+        try:
+            rows.append([float(row[col]) for col in required])
+        except (KeyError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid or missing CSV column ({exc}). Required: {', '.join(required)}",
+            )
+    if not rows:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV contains no data rows.")
+    return score_batch_rows(rows)
 
 
 @router.post("/retrain", tags=["ml"])
