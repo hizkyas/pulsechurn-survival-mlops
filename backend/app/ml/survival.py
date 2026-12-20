@@ -100,6 +100,7 @@ def build_survival_analysis(X: np.ndarray, durations: np.ndarray, events: np.nda
             "annual_contract": median_surv_annual,
         },
         "hazard_ratios": hazard_ratios,
+        "cohort_heatmap": build_cohort_retention_heatmap(X, durations, events),
         "curves": {
             "overall": km_overall,
             "annual_contract": km_annual,
@@ -107,4 +108,64 @@ def build_survival_analysis(X: np.ndarray, durations: np.ndarray, events: np.nda
             "high_risk": km_high,
             "low_risk": km_low,
         },
+    }
+
+
+def build_cohort_retention_heatmap(X: np.ndarray, durations: np.ndarray, events: np.ndarray) -> list[dict[str, Any]]:
+    """Build Signup Tenure Cohort x Month 1..12 retention % matrix."""
+    cohorts = [
+        ("New (1–6 mo)", X[:, 0] <= 6),
+        ("Growing (7–15 mo)", (X[:, 0] > 6) & (X[:, 0] <= 15)),
+        ("Established (16–30 mo)", (X[:, 0] > 15) & (X[:, 0] <= 30)),
+        ("Enterprise (30+ mo)", X[:, 0] > 30),
+    ]
+    horizons = [1, 3, 6, 9, 12]
+    rows = []
+    for label, mask in cohorts:
+        if int(np.sum(mask)) == 0:
+            continue
+        d_sub = durations[mask]
+        e_sub = events[mask]
+        entry: dict[str, Any] = {"cohort": label, "size": int(np.sum(mask))}
+        for m in horizons:
+            # Retained at month m = survived past m OR censored after m
+            churned_by_m = np.sum((e_sub == 1) & (d_sub <= m))
+            ret_pct = (1.0 - float(churned_by_m) / float(len(d_sub))) * 100.0
+            entry[f"m{m}"] = round(ret_pct, 1)
+        rows.append(entry)
+    return rows
+
+
+def predict_individual_survival_curve(
+    base_churn_prob: float,
+    is_annual: bool,
+    horizon_months: int = 24,
+) -> dict[str, Any]:
+    """Generate per-account 24-month discrete-time survival curve S_i(t) from calibrated hazard."""
+    # Convert 12-month calibrated probability into monthly hazard rate h_m, with contract decay shape
+    p12 = float(np.clip(base_churn_prob, 0.01, 0.97))
+    base_monthly_h = 1.0 - (1.0 - p12) ** (1.0 / 12.0)
+
+    survival = 1.0
+    curve = [{"month": 0, "survival_prob": 1.0}]
+    median_month = None
+
+    for m in range(1, horizon_months + 1):
+        # Early months carry slightly higher hazard for monthly contracts; annual contracts spike near renewal (m=12, 24)
+        if is_annual:
+            shape = 1.35 if m in (12, 24) else 0.72
+        else:
+            shape = 1.15 if m <= 6 else 0.92
+        h_t = float(np.clip(base_monthly_h * shape, 0.001, 0.55))
+        survival *= 1.0 - h_t
+        if median_month is None and survival <= 0.5:
+            median_month = m
+        curve.append({"month": m, "survival_prob": round(float(survival), 4)})
+
+    return {
+        "horizon_months": horizon_months,
+        "median_remaining_months": median_month,
+        "survival_12m": curve[12]["survival_prob"],
+        "survival_24m": curve[24]["survival_prob"],
+        "curve": curve,
     }
