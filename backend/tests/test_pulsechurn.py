@@ -60,3 +60,22 @@ def test_api_endpoints_end_to_end():
         assert len(batch.json()["drift_report"]) == 8
 
         assert client.get("/metrics").status_code == 200
+
+        # Individual 24-month survival curve & cohort heatmap
+        assert len(mc.json()["survival_analysis"]["cohort_heatmap"]) >= 3
+        assert len(shap["individual_survival"]["curve"]) == 25
+        assert len(p["individual_survival"]["curve"]) == 25
+
+        # Champion vs Challenger gate
+        gate = client.post("/api/v1/retrain/challenger?seed=99")
+        assert gate.status_code == 200
+        assert gate.json()["decision"] in ("PROMOTED_TO_CHAMPION", "BLOCKED_BY_QUALITY_GATE")
+
+        # Persisted batch history & webhook registration
+        hist = client.get("/api/v1/history")
+        assert hist.status_code == 200
+        assert len(hist.json()) >= 1
+
+        wh = client.post("/api/v1/webhooks", json={"url": "https://example.com/churn-hook"})
+        assert wh.status_code == 201
+        assert wh.json()["secret"]

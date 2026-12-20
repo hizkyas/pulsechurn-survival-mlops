@@ -1,7 +1,7 @@
 {
   "model_version": "pc-ml-v2.0.0",
-  "trained_at": "2026-12-20T13:36:13.887760+00:00",
-  "artifact_sha256": "6a0ff61a4442cbd04ca6d694aed9ba36716ab8b40493d3fff4fec1a744478de4",
+  "trained_at": "2026-12-20T13:40:37.629529+00:00",
+  "artifact_sha256": "9fd02d2f960a720d999e036ad26f7c416af3b01b13ab82a731823a1f148d54d2",
   "cohort_size": 3000,
   "churn_rate_pct": 16.77,
   "total_cohort_arr": 5706936.96,
@@ -115,6 +115,44 @@
         "feature": "seats_active",
         "hazard_ratio": 0.908,
         "direction": "protective"
+      }
+    ],
+    "cohort_heatmap": [
+      {
+        "cohort": "New (1\u20136 mo)",
+        "size": 797,
+        "m1": 97.1,
+        "m3": 91.8,
+        "m6": 84.6,
+        "m9": 77.5,
+        "m12": 71.8
+      },
+      {
+        "cohort": "Growing (7\u201315 mo)",
+        "size": 941,
+        "m1": 97.1,
+        "m3": 92.9,
+        "m6": 88.0,
+        "m9": 82.5,
+        "m12": 77.8
+      },
+      {
+        "cohort": "Established (16\u201330 mo)",
+        "size": 774,
+        "m1": 98.1,
+        "m3": 95.0,
+        "m6": 89.8,
+        "m9": 84.4,
+        "m12": 81.0
+      },
+      {
+        "cohort": "Enterprise (30+ mo)",
+        "size": 488,
+        "m1": 98.8,
+        "m3": 95.9,
+        "m6": 93.0,
+        "m9": 89.8,
+        "m12": 88.5
       }
     ],
     "curves": {
