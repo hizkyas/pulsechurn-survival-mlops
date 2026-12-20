@@ -38,6 +38,7 @@ export interface ModelCard {
     concordance_index: number;
     median_survival_months: { monthly_contract: number | null; annual_contract: number | null };
     hazard_ratios: { feature: string; hazard_ratio: number; direction: string }[];
+    cohort_heatmap: { cohort: string; size: number; m1: number; m3: number; m6: number; m9: number; m12: number }[];
     curves: {
       overall: SurvivalPoint[];
       annual_contract: SurvivalPoint[];
@@ -72,6 +73,14 @@ export interface CustomerRow {
   arr_at_risk: number;
 }
 
+export interface IndividualSurvival {
+  horizon_months: number;
+  median_remaining_months: number | null;
+  survival_12m: number;
+  survival_24m: number;
+  curve: { month: number; survival_prob: number }[];
+}
+
 export interface CustomerShap {
   customer_id: string;
   base_churn_prob: number;
@@ -81,6 +90,7 @@ export interface CustomerShap {
   risk_tier: string;
   arr_at_risk: number;
   contributions: { feature: string; value: number; shap_contribution: number }[];
+  individual_survival?: IndividualSurvival;
 }
 
 export interface ThresholdSim {
@@ -132,5 +142,45 @@ export const api = {
   },
   retrain() {
     return req<ModelCard>("/api/v1/retrain", { method: "POST" });
+  },
+  predictWhatIf(payload: {
+    tenure_months: number;
+    monthly_spend: number;
+    usage_drop_pct: number;
+    support_tickets_30d: number;
+    nps_score: number;
+    seats_active: number;
+    is_annual_contract: boolean;
+    auto_renew: boolean;
+  }) {
+    return req<{
+      churn_probability: number;
+      ci_low: number;
+      ci_high: number;
+      risk_tier: string;
+      arr_at_risk: number;
+      individual_survival: IndividualSurvival;
+    }>("/api/v1/predict", { method: "POST", body: JSON.stringify(payload) });
+  },
+  runChallengerGate() {
+    return req<{
+      promoted: boolean;
+      decision: string;
+      champion: { cv_roc_auc: number; calibrated_brier: number; version: string };
+      challenger: { cv_roc_auc: number; calibrated_brier: number };
+      deltas: { roc_auc_delta: number; brier_delta: number };
+    }>("/api/v1/retrain/challenger", { method: "POST" });
+  },
+  listHistory() {
+    return req<
+      {
+        id: string;
+        filename: string;
+        scored_count: number;
+        total_arr_at_risk: number;
+        drift_features_count: number;
+        critical_accounts_count: number;
+      }[]
+    >("/api/v1/history");
   },
 };

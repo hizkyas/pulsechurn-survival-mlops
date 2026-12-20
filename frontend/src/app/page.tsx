@@ -48,15 +48,26 @@ export default function PulseChurnStudio() {
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
 
+  // What-If simulator + Champion/Challenger + Batch history state
+  const [whatIfUsageDrop, setWhatIfUsageDrop] = useState(42);
+  const [whatIfNps, setWhatIfNps] = useState(5.5);
+  const [whatIfAnnual, setWhatIfAnnual] = useState(false);
+  const [whatIfPred, setWhatIfPred] = useState<Awaited<ReturnType<typeof api.predictWhatIf>> | null>(null);
+  const [challengerRes, setChallengerRes] = useState<Awaited<ReturnType<typeof api.runChallengerGate>> | null>(null);
+  const [chalLoading, setChalLoading] = useState(false);
+  const [batchHistory, setBatchHistory] = useState<Awaited<ReturnType<typeof api.listHistory>>>([]);
+
   const loadAll = useCallback(async () => {
-    const [mc, custs, th] = await Promise.all([
+    const [mc, custs, th, hist] = await Promise.all([
       api.getModelCard(),
       api.getCustomers(),
       api.simulateThreshold(0.40, 0.35, 45),
+      api.listHistory(),
     ]);
     setCard(mc);
     setCustomers(custs);
     setSim(th);
+    setBatchHistory(hist);
     if (custs.length > 0) setShap(await api.explainCustomer(0));
   }, []);
 
@@ -70,6 +81,25 @@ export default function PulseChurnStudio() {
     }, 180);
     return () => clearTimeout(t);
   }, [threshold, saveRate]);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      api
+        .predictWhatIf({
+          tenure_months: 6,
+          monthly_spend: 180,
+          usage_drop_pct: whatIfUsageDrop,
+          support_tickets_30d: 3,
+          nps_score: whatIfNps,
+          seats_active: 5,
+          is_annual_contract: whatIfAnnual,
+          auto_renew: whatIfAnnual,
+        })
+        .then(setWhatIfPred)
+        .catch(() => {});
+    }, 180);
+    return () => clearTimeout(t);
+  }, [whatIfUsageDrop, whatIfNps, whatIfAnnual]);
 
   async function selectCustomer(idx: number) {
     setSelectedIdx(idx);
@@ -100,8 +130,18 @@ export default function PulseChurnStudio() {
     setBatchLoading(true);
     try {
       setBatch(await api.batchScore(file));
+      setBatchHistory(await api.listHistory());
     } finally {
       setBatchLoading(false);
+    }
+  }
+
+  async function handleChallenger() {
+    setChalLoading(true);
+    try {
+      setChallengerRes(await api.runChallengerGate());
+    } finally {
+      setChalLoading(false);
     }
   }
 
@@ -292,48 +332,90 @@ export default function PulseChurnStudio() {
           )}
 
           {tab === "survival" && (
-            <div className="grid gap-6 lg:grid-cols-3">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
-                <h2 className="mb-1 text-sm font-semibold text-slate-900">
-                  Kaplan-Meier Survival Curves S(t) by Contract Type
-                </h2>
-                <p className="mb-4 text-xs text-slate-500">
-                  C-Index: <strong>{card.survival_analysis.concordance_index}</strong> · Median survival (Monthly):{" "}
-                  <strong>{card.survival_analysis.median_survival_months.monthly_contract ?? ">36"} mo</strong>
-                </p>
-                <div className="h-72 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={kmData}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                      <XAxis dataKey="month" tickFormatter={(v) => `M${v}`} tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Legend />
-                      <Line type="stepAfter" dataKey="Annual" stroke="#0d9488" strokeWidth={2.5} dot={false} />
-                      <Line type="stepAfter" dataKey="Overall" stroke="#4f46e5" strokeWidth={2} dot={false} />
-                      <Line type="stepAfter" dataKey="Monthly" stroke="#e11d48" strokeWidth={2.5} dot={false} />
-                    </LineChart>
-                  </ResponsiveContainer>
+            <div className="space-y-6">
+              <div className="grid gap-6 lg:grid-cols-3">
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+                  <h2 className="mb-1 text-sm font-semibold text-slate-900">
+                    Kaplan-Meier Survival Curves S(t) by Contract Type
+                  </h2>
+                  <p className="mb-4 text-xs text-slate-500">
+                    C-Index: <strong>{card.survival_analysis.concordance_index}</strong> · Median survival (Monthly):{" "}
+                    <strong>{card.survival_analysis.median_survival_months.monthly_contract ?? ">36"} mo</strong>
+                  </p>
+                  <div className="h-72 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={kmData}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                        <XAxis dataKey="month" tickFormatter={(v) => `M${v}`} tick={{ fontSize: 11 }} />
+                        <YAxis domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Legend />
+                        <Line type="stepAfter" dataKey="Annual" stroke="#0d9488" strokeWidth={2.5} dot={false} />
+                        <Line type="stepAfter" dataKey="Overall" stroke="#4f46e5" strokeWidth={2} dot={false} />
+                        <Line type="stepAfter" dataKey="Monthly" stroke="#e11d48" strokeWidth={2.5} dot={false} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h2 className="mb-3 text-sm font-semibold text-slate-900">Standardized Hazard Ratios exp(β)</h2>
+                  <div className="space-y-2 text-xs">
+                    {card.survival_analysis.hazard_ratios.map((h) => (
+                      <div key={h.feature} className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                        <span className="font-mono text-[11px] text-slate-700">{h.feature}</span>
+                        <span
+                          className={`tabular-nums font-bold ${
+                            h.direction === "increases_risk" ? "text-rose-600" : "text-emerald-700"
+                          }`}
+                        >
+                          {h.hazard_ratio}×
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900">Standardized Hazard Ratios exp(β)</h2>
-                <div className="space-y-2 text-xs">
-                  {card.survival_analysis.hazard_ratios.map((h) => (
-                    <div key={h.feature} className="flex items-center justify-between border-b border-slate-100 pb-1.5">
-                      <span className="font-mono text-[11px] text-slate-700">{h.feature}</span>
-                      <span
-                        className={`tabular-nums font-bold ${
-                          h.direction === "increases_risk" ? "text-rose-600" : "text-emerald-700"
-                        }`}
-                      >
-                        {h.hazard_ratio}×
-                      </span>
-                    </div>
-                  ))}
+              {card.survival_analysis.cohort_heatmap && (
+                <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                  <h2 className="mb-3 text-sm font-semibold text-slate-900">
+                    Cohort Retention Heatmap (Tenure Cohort × Horizon %)
+                  </h2>
+                  <table className="min-w-full border-collapse text-xs tabular-nums">
+                    <thead>
+                      <tr className="text-left text-slate-500">
+                        <th className="py-2 pr-4">Cohort</th>
+                        <th className="py-2 pr-4">Accounts</th>
+                        <th className="px-3 py-2 text-center">M1</th>
+                        <th className="px-3 py-2 text-center">M3</th>
+                        <th className="px-3 py-2 text-center">M6</th>
+                        <th className="px-3 py-2 text-center">M9</th>
+                        <th className="px-3 py-2 text-center">M12</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {card.survival_analysis.cohort_heatmap.map((row) => (
+                        <tr key={row.cohort}>
+                          <td className="py-2 pr-4 font-semibold text-slate-800">{row.cohort}</td>
+                          <td className="py-2 pr-4 text-slate-500">{row.size}</td>
+                          {[row.m1, row.m3, row.m6, row.m9, row.m12].map((val, idx) => (
+                            <td
+                              key={idx}
+                              style={{ backgroundColor: `rgba(79, 70, 229, ${Math.max(0.08, val / 120)})` }}
+                              className={`border border-white px-3 py-2 text-center font-semibold ${
+                                val >= 75 ? "text-white" : "text-slate-900"
+                              }`}
+                            >
+                              {val}%
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -358,8 +440,8 @@ export default function PulseChurnStudio() {
                 </div>
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900">5-Fold Stratified CV Benchmarks</h2>
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">5-Fold Stratified CV Benchmarks</h2>
                 <table className="min-w-full divide-y divide-slate-200 text-xs tabular-nums">
                   <thead>
                     <tr className="text-left text-slate-500">
@@ -380,6 +462,33 @@ export default function PulseChurnStudio() {
                     ))}
                   </tbody>
                 </table>
+
+                <div className="border-t border-slate-100 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-800">Champion vs. Challenger Gate</span>
+                    <button
+                      onClick={handleChallenger}
+                      disabled={chalLoading}
+                      className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-indigo-700"
+                    >
+                      {chalLoading ? "Evaluating..." : "Run Challenger Gate"}
+                    </button>
+                  </div>
+                  {challengerRes && (
+                    <div className="mt-2 rounded-xl bg-slate-50 p-3 text-[11px] tabular-nums">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-bold ${
+                          challengerRes.promoted ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {challengerRes.decision}
+                      </span>
+                      <p className="mt-1 text-slate-600">
+                        Challenger ROC-AUC: {challengerRes.challenger.cv_roc_auc} (Δ {challengerRes.deltas.roc_auc_delta >= 0 ? "+" : ""}{challengerRes.deltas.roc_auc_delta}) · Brier Δ {challengerRes.deltas.brier_delta}
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -428,21 +537,84 @@ export default function PulseChurnStudio() {
               </div>
 
               {shap && (
-                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                  <h3 className="text-sm font-bold text-slate-900">{shap.customer_id} — SHAP Drivers</h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Base {(shap.base_churn_prob * 100).toFixed(1)}% →{" "}
-                    <strong>{(shap.predicted_churn_prob * 100).toFixed(1)}%</strong> ({shap.risk_tier})
-                  </p>
-                  <div className="mt-4 space-y-2 text-xs">
-                    {shap.contributions.map((it) => (
-                      <div key={it.feature} className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                <div className="space-y-4">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                    <h3 className="text-sm font-bold text-slate-900">{shap.customer_id} — SHAP & 24-Mo Survival</h3>
+                    <p className="mt-1 text-xs text-slate-500">
+                      Base {(shap.base_churn_prob * 100).toFixed(1)}% →{" "}
+                      <strong>{(shap.predicted_churn_prob * 100).toFixed(1)}%</strong> ({shap.risk_tier})
+                    </p>
+                    {shap.individual_survival && (
+                      <div className="mt-3 h-36 w-full">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart data={shap.individual_survival.curve}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                            <XAxis dataKey="month" tick={{ fontSize: 10 }} />
+                            <YAxis domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 10 }} />
+                            <Tooltip />
+                            <Line type="monotone" dataKey="survival_prob" stroke="#4f46e5" strokeWidth={2} dot={false} />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    )}
+                    <div className="mt-3 space-y-1.5 text-xs">
+                      {shap.contributions.slice(0, 6).map((it) => (
+                        <div key={it.feature} className="flex items-center justify-between border-b border-slate-100 pb-1">
+                          <span className="text-slate-600">
+                            {it.feature} <span className="text-[10px] text-slate-400">({it.value})</span>
+                          </span>
+                          <span className={`tabular-nums font-semibold ${it.shap_contribution >= 0 ? "text-rose-600" : "text-emerald-700"}`}>
+                            {it.shap_contribution >= 0 ? "+" : ""}
+                            {(it.shap_contribution * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-xs">
+                    <h3 className="text-sm font-bold text-slate-900">Live What-If Simulator</h3>
+                    <div>
+                      <div className="flex justify-between">
+                        <span>Usage Drop</span>
+                        <span className="font-semibold text-indigo-700">{whatIfUsageDrop}%</span>
+                      </div>
+                      <input type="range" min={0} max={90} value={whatIfUsageDrop} onChange={(e) => setWhatIfUsageDrop(Number(e.target.value))} className="w-full accent-indigo-600" />
+                    </div>
+                    <div>
+                      <div className="flex justify-between">
+                        <span>NPS Score</span>
+                        <span className="font-semibold text-indigo-700">{whatIfNps}</span>
+                      </div>
+                      <input type="range" min={0} max={10} step={0.5} value={whatIfNps} onChange={(e) => setWhatIfNps(Number(e.target.value))} className="w-full accent-indigo-600" />
+                    </div>
+                    <label className="flex items-center gap-2">
+                      <input type="checkbox" checked={whatIfAnnual} onChange={(e) => setWhatIfAnnual(e.target.checked)} className="accent-indigo-600" />
+                      Annual Contract + Auto-Renew
+                    </label>
+                    {whatIfPred && (
+                      <div className="rounded-xl bg-indigo-50 p-3 tabular-nums">
+                        <p className="font-bold text-indigo-900">
+                          Churn {(whatIfPred.churn_probability * 100).toFixed(1)}% ({whatIfPred.risk_tier})
+                        </p>
+                        <p className="text-[11px] text-indigo-700">
+                          90% CI [{(whatIfPred.ci_low * 100).toFixed(0)}–{(whatIfPred.ci_high * 100).toFixed(0)}%] · 12m Survival {(whatIfPred.individual_survival.survival_12m * 100).toFixed(1)}%
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {batchHistory.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-xs">
+                  <h3 className="mb-3 text-sm font-semibold text-slate-900">Persisted Batch Audit History</h3>
+                  <div className="space-y-2 tabular-nums">
+                    {batchHistory.slice(0, 5).map((h) => (
+                      <div key={h.id} className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2">
+                        <span className="font-mono">{h.filename} ({h.scored_count} rows)</span>
                         <span className="text-slate-600">
-                          {it.feature} <span className="text-[10px] text-slate-400">({it.value})</span>
-                        </span>
-                        <span className={`tabular-nums font-semibold ${it.shap_contribution >= 0 ? "text-rose-600" : "text-emerald-700"}`}>
-                          {it.shap_contribution >= 0 ? "+" : ""}
-                          {(it.shap_contribution * 100).toFixed(1)}%
+                          ARR at Risk ${h.total_arr_at_risk.toLocaleString()} · Drift {h.drift_features_count} · Critical {h.critical_accounts_count}
                         </span>
                       </div>
                     ))}
@@ -520,6 +692,22 @@ export default function PulseChurnStudio() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                </div>
+              )}
+
+              {batchHistory.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-xs">
+                  <h3 className="mb-3 text-sm font-semibold text-slate-900">Persisted Batch Audit History</h3>
+                  <div className="space-y-2 tabular-nums">
+                    {batchHistory.slice(0, 5).map((h) => (
+                      <div key={h.id} className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2">
+                        <span className="font-mono">{h.filename} ({h.scored_count} rows)</span>
+                        <span className="text-slate-600">
+                          ARR at Risk ${h.total_arr_at_risk.toLocaleString()} · Drift {h.drift_features_count} · Critical {h.critical_accounts_count}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 </div>
               )}
