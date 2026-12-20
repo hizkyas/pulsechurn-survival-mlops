@@ -2,7 +2,9 @@ const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 
 async function req<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers || {});
-  if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  if (!(options.body instanceof FormData) && options.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers, cache: "no-store" });
   if (!res.ok) throw new Error(`API error (${res.status})`);
   return res.json() as Promise<T>;
@@ -16,8 +18,12 @@ export interface SurvivalPoint {
 
 export interface ModelCard {
   model_version: string;
+  artifact_sha256: string;
   cohort_size: number;
   churn_rate_pct: number;
+  total_cohort_arr: number;
+  expected_arr_at_risk: number;
+  conformal_margin_90: number;
   churn_classifier: {
     selected_model: string;
     calibration_method: string;
@@ -31,6 +37,7 @@ export interface ModelCard {
   survival_analysis: {
     concordance_index: number;
     median_survival_months: { monthly_contract: number | null; annual_contract: number | null };
+    hazard_ratios: { feature: string; hazard_ratio: number; direction: string }[];
     curves: {
       overall: SurvivalPoint[];
       annual_contract: SurvivalPoint[];
@@ -39,13 +46,10 @@ export interface ModelCard {
       low_risk: SurvivalPoint[];
     };
   };
-  causal_uplift: {
-    selected_model: string;
-    t_learner_auuc: number;
-    x_learner_auuc: number;
-    overall_ate_pct: number;
-    qini_curve: { pct_targeted: number; model_uplift: number; random_uplift: number }[];
-    segment_counts: Record<string, number>;
+  segmentation: {
+    kmeans_k: number;
+    silhouette_score: number;
+    risk_tier_counts: Record<string, number>;
   };
 }
 
@@ -59,51 +63,72 @@ export interface CustomerRow {
   seats_active: number;
   contract: string;
   churn_prob: number;
-  uplift_cate: number;
-  segment: string;
+  ci_low: number;
+  ci_high: number;
+  risk_tier: string;
+  cluster_id: number;
+  is_anomaly: boolean;
   annual_value: number;
+  arr_at_risk: number;
 }
 
 export interface CustomerShap {
   customer_id: string;
   base_churn_prob: number;
   predicted_churn_prob: number;
-  uplift_cate: number;
-  segment: string;
+  ci_low: number;
+  ci_high: number;
+  risk_tier: string;
+  arr_at_risk: number;
   contributions: { feature: string; value: number; shap_contribution: number }[];
 }
 
-export interface RoiSimulation {
-  budget: number;
-  offer_cost: number;
-  customers_targeted: number;
-  total_spend: number;
-  uplift_strategy: { expected_customers_saved: number; expected_revenue_saved: number; net_roi_dollars: number };
-  naive_high_churn_strategy: { expected_customers_saved: number; expected_revenue_saved: number; net_roi_dollars: number };
-  incremental_lift_dollars: number;
+export interface ThresholdSim {
+  threshold: number;
+  accounts_flagged: number;
+  pct_cohort_flagged: number;
+  outreach_cost_total: number;
+  expected_arr_at_risk_flagged: number;
+  expected_arr_saved: number;
+  net_arr_impact: number;
+}
+
+export interface BatchScoreResponse {
+  scored_count: number;
+  total_arr_at_risk: number;
+  drift_report: { feature: string; ks_stat: number; p_value: number; drift_detected: boolean }[];
+  predictions: {
+    row_index: number;
+    churn_prob: number;
+    ci_low: number;
+    ci_high: number;
+    risk_tier: string;
+    cluster_id: number;
+    is_anomaly: boolean;
+    arr_at_risk: number;
+  }[];
 }
 
 export const api = {
   getModelCard() {
     return req<ModelCard>("/api/v1/model-card");
   },
-  getCustomers(segment = "") {
-    return req<CustomerRow[]>(`/api/v1/customers${segment ? `?segment=${encodeURIComponent(segment)}` : ""}`);
+  getCustomers(risk_tier = "") {
+    return req<CustomerRow[]>(`/api/v1/customers${risk_tier ? `?risk_tier=${encodeURIComponent(risk_tier)}` : ""}`);
   },
   explainCustomer(idx: number) {
     return req<CustomerShap>(`/api/v1/customers/${idx}/explain`);
   },
-  simulateRoi(budget: number, offer_cost: number) {
-    return req<RoiSimulation>("/api/v1/simulate-roi", {
+  simulateThreshold(threshold: number, save_rate: number, outreach_cost: number) {
+    return req<ThresholdSim>("/api/v1/simulate-threshold", {
       method: "POST",
-      body: JSON.stringify({ budget, offer_cost, ltv_months: 12 }),
+      body: JSON.stringify({ threshold, save_rate, outreach_cost }),
     });
   },
-  predict(payload: Record<string, unknown>) {
-    return req<{ churn_probability: number; uplift_cate: number; segment: string; recommended_action: string }>(
-      "/api/v1/predict",
-      { method: "POST", body: JSON.stringify(payload) }
-    );
+  batchScore(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    return req<BatchScoreResponse>("/api/v1/batch-score", { method: "POST", body: form });
   },
   retrain() {
     return req<ModelCard>("/api/v1/retrain", { method: "POST" });

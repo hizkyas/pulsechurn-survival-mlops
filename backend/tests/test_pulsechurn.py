@@ -9,7 +9,8 @@ def test_model_card_quality_gates():
     assert card["churn_classifier"]["cv_roc_auc"] >= 0.75
     assert card["churn_classifier"]["calibrated_brier"] <= 0.25
     assert card["survival_analysis"]["concordance_index"] >= 0.65
-    assert card["causal_uplift"]["x_learner_auuc"] > 0
+    assert len(card["survival_analysis"]["hazard_ratios"]) == 8
+    assert card["segmentation"]["silhouette_score"] >= 0.15
 
 
 def test_api_endpoints_end_to_end():
@@ -40,10 +41,22 @@ def test_api_endpoints_end_to_end():
             },
         )
         assert pred.status_code == 200
-        assert pred.json()["segment"] in ("Persuadable", "Sure Thing", "Lost Cause", "Sleeping Dog")
+        p = pred.json()
+        assert p["ci_low"] <= p["churn_probability"] <= p["ci_high"]
+        assert p["risk_tier"] in ("Critical", "High", "Moderate", "Low")
 
-        roi = client.post("/api/v1/simulate-roi", json={"budget": 15000, "offer_cost": 45, "ltv_months": 12}).json()
-        assert roi["uplift_strategy"]["net_roi_dollars"] > roi["naive_high_churn_strategy"]["net_roi_dollars"]
-        assert roi["incremental_lift_dollars"] > 0
+        th = client.post("/api/v1/simulate-threshold", json={"threshold": 0.4, "save_rate": 0.35, "outreach_cost": 45}).json()
+        assert th["accounts_flagged"] > 0
+        assert th["expected_arr_saved"] > 0
+
+        csv_bytes = (
+            b"tenure_months,monthly_spend,usage_drop_pct,support_tickets_30d,nps_score,seats_active,is_annual_contract,auto_renew\n"
+            b"3,220,62,4,4.2,5,0,0\n"
+            b"28,480,8,0,8.9,14,1,1\n"
+        )
+        batch = client.post("/api/v1/batch-score", files={"file": ("cohort.csv", csv_bytes, "text/csv")})
+        assert batch.status_code == 200
+        assert batch.json()["scored_count"] == 2
+        assert len(batch.json()["drift_report"]) == 8
 
         assert client.get("/metrics").status_code == 200

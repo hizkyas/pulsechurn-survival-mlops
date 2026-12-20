@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { Activity, BarChart3, BrainCircuit, DollarSign, Loader2, RefreshCw, TrendingUp, Users } from "lucide-react";
+import { ChangeEvent, useCallback, useEffect, useState } from "react";
+import { Activity, BarChart3, BrainCircuit, DollarSign, FileSpreadsheet, Loader2, RefreshCw, Users } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -14,44 +14,49 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { api, type CustomerRow, type CustomerShap, type ModelCard, type RoiSimulation } from "@/lib/api";
+import { api, type BatchScoreResponse, type CustomerRow, type CustomerShap, type ModelCard, type ThresholdSim } from "@/lib/api";
 
-type Tab = "uplift" | "survival" | "calibration" | "customers";
+type Tab = "revenue" | "survival" | "calibration" | "customers" | "batch";
 
-function segBadge(seg: string) {
-  switch (seg) {
-    case "Persuadable":
-      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
-    case "Sure Thing":
-      return "bg-sky-50 text-sky-700 ring-sky-200";
-    case "Lost Cause":
-      return "bg-amber-50 text-amber-800 ring-amber-200";
-    default:
+function tierBadge(tier: string) {
+  switch (tier) {
+    case "Critical":
       return "bg-rose-50 text-rose-700 ring-rose-200";
+    case "High":
+      return "bg-amber-50 text-amber-800 ring-amber-200";
+    case "Moderate":
+      return "bg-sky-50 text-sky-700 ring-sky-200";
+    default:
+      return "bg-emerald-50 text-emerald-700 ring-emerald-200";
   }
 }
 
 export default function PulseChurnStudio() {
-  const [tab, setTab] = useState<Tab>("uplift");
+  const [tab, setTab] = useState<Tab>("revenue");
   const [card, setCard] = useState<ModelCard | null>(null);
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [selectedIdx, setSelectedIdx] = useState<number>(0);
   const [shap, setShap] = useState<CustomerShap | null>(null);
-  const [budget, setBudget] = useState(15000);
-  const [offerCost, setOfferCost] = useState(45);
-  const [roi, setRoi] = useState<RoiSimulation | null>(null);
+
+  const [threshold, setThreshold] = useState(0.40);
+  const [saveRate, setSaveRate] = useState(0.35);
+  const [sim, setSim] = useState<ThresholdSim | null>(null);
+
+  const [batch, setBatch] = useState<BatchScoreResponse | null>(null);
+  const [batchLoading, setBatchLoading] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [retraining, setRetraining] = useState(false);
 
   const loadAll = useCallback(async () => {
-    const [mc, custs, r] = await Promise.all([
+    const [mc, custs, th] = await Promise.all([
       api.getModelCard(),
       api.getCustomers(),
-      api.simulateRoi(15000, 45),
+      api.simulateThreshold(0.40, 0.35, 45),
     ]);
     setCard(mc);
     setCustomers(custs);
-    setRoi(r);
+    setSim(th);
     if (custs.length > 0) setShap(await api.explainCustomer(0));
   }, []);
 
@@ -61,10 +66,10 @@ export default function PulseChurnStudio() {
 
   useEffect(() => {
     const t = setTimeout(() => {
-      api.simulateRoi(budget, offerCost).then(setRoi).catch(() => {});
+      api.simulateThreshold(threshold, saveRate, 45).then(setSim).catch(() => {});
     }, 180);
     return () => clearTimeout(t);
-  }, [budget, offerCost]);
+  }, [threshold, saveRate]);
 
   async function selectCustomer(idx: number) {
     setSelectedIdx(idx);
@@ -76,9 +81,39 @@ export default function PulseChurnStudio() {
     try {
       const updated = await api.retrain();
       setCard(updated);
-      setRoi(await api.simulateRoi(budget, offerCost));
+      setSim(await api.simulateThreshold(threshold, saveRate, 45));
     } finally {
       setRetraining(false);
+    }
+  }
+
+  async function runSampleBatch() {
+    const csvText = [
+      "tenure_months,monthly_spend,usage_drop_pct,support_tickets_30d,nps_score,seats_active,is_annual_contract,auto_renew",
+      "3,220,62,4,4.2,5,0,0",
+      "28,480,8,0,8.9,14,1,1",
+      "6,145,45,3,5.5,4,0,1",
+      "19,310,18,1,7.6,8,1,1",
+      "2,95,78,6,2.8,2,0,0",
+    ].join("\n");
+    const file = new File([csvText], "sample_cohort.csv", { type: "text/csv" });
+    setBatchLoading(true);
+    try {
+      setBatch(await api.batchScore(file));
+    } finally {
+      setBatchLoading(false);
+    }
+  }
+
+  async function onBatchUpload(e: ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setBatchLoading(true);
+    try {
+      setBatch(await api.batchScore(f));
+    } finally {
+      setBatchLoading(false);
+      e.target.value = "";
     }
   }
 
@@ -91,13 +126,13 @@ export default function PulseChurnStudio() {
   }
 
   const tabs: { key: Tab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-    { key: "uplift", label: "Causal Uplift & ROI", icon: DollarSign },
-    { key: "survival", label: "Survival Analysis (KM)", icon: Activity },
+    { key: "revenue", label: "ARR & Threshold Optimizer", icon: DollarSign },
+    { key: "survival", label: "Survival & Hazard Ratios", icon: Activity },
     { key: "calibration", label: "Calibration & Benchmarks", icon: BarChart3 },
-    { key: "customers", label: "Customer SHAP Explorer", icon: Users },
+    { key: "customers", label: "Customer SHAP & Conformal", icon: Users },
+    { key: "batch", label: "Batch CSV & KS Drift", icon: FileSpreadsheet },
   ];
 
-  // Merge annual & monthly KM curves by index for clean side-by-side chart
   const kmData = card.survival_analysis.curves.overall.map((pt, i) => ({
     month: pt.month,
     Overall: pt.survival_prob,
@@ -105,7 +140,7 @@ export default function PulseChurnStudio() {
     Monthly: card.survival_analysis.curves.monthly_contract[i]?.survival_prob ?? null,
   }));
 
-  const segData = Object.entries(card.causal_uplift.segment_counts).map(([name, count]) => ({
+  const tierData = Object.entries(card.segmentation.risk_tier_counts).map(([name, count]) => ({
     name,
     count,
   }));
@@ -121,7 +156,7 @@ export default function PulseChurnStudio() {
             <div>
               <h1 className="text-base font-bold text-slate-900">PulseChurn Studio</h1>
               <p className="text-[11px] text-slate-500">
-                Survival Analysis · Probability Calibration · Causal Uplift ({card.model_version})
+                Survival Analysis · Hazard Ratios · Isotonic Calibration · Conformal CI ({card.model_version})
               </p>
             </div>
           </div>
@@ -153,22 +188,22 @@ export default function PulseChurnStudio() {
             <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">
               {card.churn_classifier.calibrated_brier}
             </p>
-            <p className="text-[11px] text-slate-500">Raw Brier: {card.churn_classifier.raw_brier}</p>
+            <p className="text-[11px] text-slate-500">90% Conformal Band: ±{(card.conformal_margin_90 * 100).toFixed(1)}%</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <p className="text-xs text-slate-500">Survival C-Index</p>
             <p className="mt-1 text-2xl font-bold tabular-nums text-teal-700">
               {card.survival_analysis.concordance_index}
             </p>
-            <p className="text-[11px] text-slate-500">Cohort n={card.cohort_size.toLocaleString()}</p>
+            <p className="text-[11px] text-slate-500">KMeans Silhouette (k=4): {card.segmentation.silhouette_score}</p>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-            <p className="text-xs text-slate-500">Causal Uplift AUUC</p>
-            <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-700">
-              {card.causal_uplift.x_learner_auuc}
+            <p className="text-xs text-slate-500">Expected ARR at Risk</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums text-rose-600">
+              ${Math.round(card.expected_arr_at_risk).toLocaleString()}
             </p>
             <p className="text-[11px] text-slate-500">
-              {card.causal_uplift.selected_model} · ATE -{card.causal_uplift.overall_ate_pct}% churn
+              of ${Math.round(card.total_cohort_arr).toLocaleString()} cohort ARR
             </p>
           </div>
         </div>
@@ -190,91 +225,60 @@ export default function PulseChurnStudio() {
         </div>
 
         <div className="mt-6">
-          {tab === "uplift" && (
-            <div className="space-y-6">
-              <div className="grid gap-6 lg:grid-cols-3">
-                <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                  <h2 className="text-sm font-semibold text-slate-900">Retention Budget Simulator</h2>
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs">
-                      <span className="text-slate-600">Campaign Budget</span>
-                      <span className="tabular-nums font-bold text-indigo-700">${budget.toLocaleString()}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={2000}
-                      max={60000}
-                      step={1000}
-                      value={budget}
-                      onChange={(e) => setBudget(Number(e.target.value))}
-                      className="w-full accent-indigo-600"
-                    />
+          {tab === "revenue" && (
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="text-sm font-semibold text-slate-900">Cost-Weighted Threshold Optimizer</h2>
+                <div>
+                  <div className="mb-1 flex justify-between text-xs">
+                    <span className="text-slate-600">Churn Alert Threshold</span>
+                    <span className="tabular-nums font-bold text-indigo-700">{(threshold * 100).toFixed(0)}%</span>
                   </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs">
-                      <span className="text-slate-600">Offer Cost / Customer</span>
-                      <span className="tabular-nums font-bold text-indigo-700">${offerCost}</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={15}
-                      max={150}
-                      step={5}
-                      value={offerCost}
-                      onChange={(e) => setOfferCost(Number(e.target.value))}
-                      className="w-full accent-indigo-600"
-                    />
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.85}
+                    step={0.05}
+                    value={threshold}
+                    onChange={(e) => setThreshold(Number(e.target.value))}
+                    className="w-full accent-indigo-600"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 flex justify-between text-xs">
+                    <span className="text-slate-600">CS Save-Rate Assumption</span>
+                    <span className="tabular-nums font-bold text-indigo-700">{(saveRate * 100).toFixed(0)}%</span>
                   </div>
-                  {roi && (
-                    <div className="space-y-2.5 border-t border-slate-100 pt-3 text-xs tabular-nums">
-                      <div className="rounded-xl bg-emerald-50 p-3">
-                        <p className="font-semibold text-emerald-800">Causal Uplift Targeting</p>
-                        <p className="mt-1 text-lg font-bold text-emerald-700">
-                          +${roi.uplift_strategy.net_roi_dollars.toLocaleString()} Net ROI
-                        </p>
-                        <p className="text-[11px] text-emerald-700">
-                          ~{roi.uplift_strategy.expected_customers_saved} customers saved
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-slate-100 p-3">
-                        <p className="font-semibold text-slate-700">Naive High-Churn Targeting</p>
-                        <p className="mt-1 text-base font-bold text-slate-800">
-                          +${roi.naive_high_churn_strategy.net_roi_dollars.toLocaleString()} Net ROI
-                        </p>
-                      </div>
-                      <p className="font-semibold text-indigo-700">
-                        Incremental Lift vs. Naive: +${roi.incremental_lift_dollars.toLocaleString()}
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={0.7}
+                    step={0.05}
+                    value={saveRate}
+                    onChange={(e) => setSaveRate(Number(e.target.value))}
+                    className="w-full accent-indigo-600"
+                  />
+                </div>
+                {sim && (
+                  <div className="space-y-2 border-t border-slate-100 pt-3 text-xs tabular-nums">
+                    <div className="rounded-xl bg-indigo-50 p-3">
+                      <p className="font-semibold text-indigo-900">Net ARR Protected</p>
+                      <p className="mt-1 text-xl font-bold text-indigo-700">
+                        +${Math.round(sim.net_arr_impact).toLocaleString()}
+                      </p>
+                      <p className="text-[11px] text-indigo-700">
+                        {sim.accounts_flagged} accounts ({sim.pct_cohort_flagged}%) · Cost ${sim.outreach_cost_total.toLocaleString()}
                       </p>
                     </div>
-                  )}
-                </div>
-
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
-                  <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-900">
-                    <TrendingUp className="h-4 w-4 text-indigo-600" />
-                    Qini Uplift Curve (Out-of-Fold Causal Targeting vs. Random)
-                  </h2>
-                  <div className="h-72 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <LineChart data={card.causal_uplift.qini_curve}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        <XAxis dataKey="pct_targeted" tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11 }} />
-                        <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 11 }} />
-                        <Tooltip />
-                        <Legend />
-                        <Line type="monotone" dataKey="model_uplift" name="X-Learner Uplift" stroke="#4f46e5" strokeWidth={2.5} />
-                        <Line type="monotone" dataKey="random_uplift" name="Random Targeting" stroke="#94a3b8" strokeDasharray="4 4" />
-                      </LineChart>
-                    </ResponsiveContainer>
                   </div>
-                </div>
+                )}
               </div>
 
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900">Causal Quadrant Segmentation</h2>
-                <div className="h-52 w-full">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+                <h2 className="mb-3 text-sm font-semibold text-slate-900">Cohort Risk Tier Distribution</h2>
+                <div className="h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={segData}>
+                    <BarChart data={tierData}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                       <XAxis dataKey="name" tick={{ fontSize: 12 }} />
                       <YAxis tick={{ fontSize: 11 }} />
@@ -288,31 +292,47 @@ export default function PulseChurnStudio() {
           )}
 
           {tab === "survival" && (
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900">
-                    Kaplan-Meier Survival Curves S(t) by Contract Type
-                  </h2>
-                  <p className="text-xs text-slate-500">
-                    Concordance Index: <strong>{card.survival_analysis.concordance_index}</strong> · Median survival (Monthly):{" "}
-                    <strong>{card.survival_analysis.median_survival_months.monthly_contract ?? ">36"} mo</strong>
-                  </p>
+            <div className="grid gap-6 lg:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm lg:col-span-2">
+                <h2 className="mb-1 text-sm font-semibold text-slate-900">
+                  Kaplan-Meier Survival Curves S(t) by Contract Type
+                </h2>
+                <p className="mb-4 text-xs text-slate-500">
+                  C-Index: <strong>{card.survival_analysis.concordance_index}</strong> · Median survival (Monthly):{" "}
+                  <strong>{card.survival_analysis.median_survival_months.monthly_contract ?? ">36"} mo</strong>
+                </p>
+                <div className="h-72 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={kmData}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                      <XAxis dataKey="month" tickFormatter={(v) => `M${v}`} tick={{ fontSize: 11 }} />
+                      <YAxis domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11 }} />
+                      <Tooltip />
+                      <Legend />
+                      <Line type="stepAfter" dataKey="Annual" stroke="#0d9488" strokeWidth={2.5} dot={false} />
+                      <Line type="stepAfter" dataKey="Overall" stroke="#4f46e5" strokeWidth={2} dot={false} />
+                      <Line type="stepAfter" dataKey="Monthly" stroke="#e11d48" strokeWidth={2.5} dot={false} />
+                    </LineChart>
+                  </ResponsiveContainer>
                 </div>
               </div>
-              <div className="h-80 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={kmData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                    <XAxis dataKey="month" tickFormatter={(v) => `M${v}`} tick={{ fontSize: 11 }} />
-                    <YAxis domain={[0, 1]} tickFormatter={(v) => `${Math.round(v * 100)}%`} tick={{ fontSize: 11 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Line type="stepAfter" dataKey="Annual" stroke="#0d9488" strokeWidth={2.5} dot={false} />
-                    <Line type="stepAfter" dataKey="Overall" stroke="#4f46e5" strokeWidth={2} dot={false} />
-                    <Line type="stepAfter" dataKey="Monthly" stroke="#e11d48" strokeWidth={2.5} dot={false} />
-                  </LineChart>
-                </ResponsiveContainer>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <h2 className="mb-3 text-sm font-semibold text-slate-900">Standardized Hazard Ratios exp(β)</h2>
+                <div className="space-y-2 text-xs">
+                  {card.survival_analysis.hazard_ratios.map((h) => (
+                    <div key={h.feature} className="flex items-center justify-between border-b border-slate-100 pb-1.5">
+                      <span className="font-mono text-[11px] text-slate-700">{h.feature}</span>
+                      <span
+                        className={`tabular-nums font-bold ${
+                          h.direction === "increases_risk" ? "text-rose-600" : "text-emerald-700"
+                        }`}
+                      >
+                        {h.hazard_ratio}×
+                      </span>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -321,7 +341,7 @@ export default function PulseChurnStudio() {
             <div className="grid gap-6 lg:grid-cols-2">
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
                 <h2 className="mb-3 text-sm font-semibold text-slate-900">
-                  Probability Calibration Curve (Predicted vs. Observed)
+                  Isotonic Calibration Curve (Predicted vs. Observed)
                 </h2>
                 <div className="h-72 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -332,14 +352,14 @@ export default function PulseChurnStudio() {
                       <Tooltip />
                       <Legend />
                       <Line type="monotone" dataKey="observed" name="Calibrated Model" stroke="#4f46e5" strokeWidth={2.5} />
-                      <Line type="monotone" dataKey="predicted" name="Perfect Calibration" stroke="#94a3b8" strokeDasharray="4 4" dot={false} />
+                      <Line type="monotone" dataKey="predicted" name="Ideal Diagonal" stroke="#94a3b8" strokeDasharray="4 4" dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900">5-Fold Stratified CV Model Comparison</h2>
+                <h2 className="mb-3 text-sm font-semibold text-slate-900">5-Fold Stratified CV Benchmarks</h2>
                 <table className="min-w-full divide-y divide-slate-200 text-xs tabular-nums">
                   <thead>
                     <tr className="text-left text-slate-500">
@@ -370,11 +390,10 @@ export default function PulseChurnStudio() {
                 <table className="min-w-full divide-y divide-slate-200 text-xs tabular-nums">
                   <thead className="bg-slate-50 text-left uppercase text-slate-500">
                     <tr>
-                      <th className="px-4 py-3">Customer</th>
-                      <th className="px-4 py-3">Segment</th>
-                      <th className="px-4 py-3">Churn P</th>
-                      <th className="px-4 py-3">Uplift (CATE)</th>
-                      <th className="px-4 py-3">Annual Value</th>
+                      <th className="px-4 py-3">Account</th>
+                      <th className="px-4 py-3">Risk Tier</th>
+                      <th className="px-4 py-3">Churn P (90% CI)</th>
+                      <th className="px-4 py-3">ARR at Risk</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -386,19 +405,22 @@ export default function PulseChurnStudio() {
                       >
                         <td className="px-4 py-2.5 font-semibold text-slate-900">
                           {c.customer_id}
-                          <span className="ml-1.5 text-[10px] font-normal text-slate-500">{c.contract}</span>
-                        </td>
-                        <td className="px-4 py-2.5">
-                          <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${segBadge(c.segment)}`}>
-                            {c.segment}
+                          <span className="ml-1.5 text-[10px] font-normal text-slate-500">
+                            {c.contract} · C{c.cluster_id}
                           </span>
                         </td>
-                        <td className="px-4 py-2.5">{(c.churn_prob * 100).toFixed(1)}%</td>
-                        <td className="px-4 py-2.5 font-semibold text-emerald-700">
-                          {c.uplift_cate >= 0 ? "+" : ""}
-                          {(c.uplift_cate * 100).toFixed(1)}%
+                        <td className="px-4 py-2.5">
+                          <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${tierBadge(c.risk_tier)}`}>
+                            {c.risk_tier}
+                          </span>
                         </td>
-                        <td className="px-4 py-2.5">${c.annual_value.toLocaleString()}</td>
+                        <td className="px-4 py-2.5">
+                          <strong>{(c.churn_prob * 100).toFixed(1)}%</strong>{" "}
+                          <span className="text-[10px] text-slate-500">
+                            [{(c.ci_low * 100).toFixed(0)}–{(c.ci_high * 100).toFixed(0)}%]
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 font-semibold text-rose-600">${c.arr_at_risk.toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -409,8 +431,8 @@ export default function PulseChurnStudio() {
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                   <h3 className="text-sm font-bold text-slate-900">{shap.customer_id} — SHAP Drivers</h3>
                   <p className="mt-1 text-xs text-slate-500">
-                    Base {(shap.base_churn_prob * 100).toFixed(1)}% → Predicted{" "}
-                    <strong>{(shap.predicted_churn_prob * 100).toFixed(1)}%</strong> ({shap.segment})
+                    Base {(shap.base_churn_prob * 100).toFixed(1)}% →{" "}
+                    <strong>{(shap.predicted_churn_prob * 100).toFixed(1)}%</strong> ({shap.risk_tier})
                   </p>
                   <div className="mt-4 space-y-2 text-xs">
                     {shap.contributions.map((it) => (
@@ -424,6 +446,80 @@ export default function PulseChurnStudio() {
                         </span>
                       </div>
                     ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "batch" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">Batch CSV Scoring & Kolmogorov-Smirnov Drift</h2>
+                  <p className="text-xs text-slate-500">
+                    Score a customer CSV and run 2-sample KS distribution drift tests against the training baseline.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    onClick={runSampleBatch}
+                    disabled={batchLoading}
+                    className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Score Sample CSV (5 Rows)
+                  </button>
+                  <label className="cursor-pointer rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    Upload CSV
+                    <input type="file" accept=".csv" className="hidden" onChange={onBatchUpload} />
+                  </label>
+                </div>
+              </div>
+
+              {batch && (
+                <div className="grid gap-6 lg:grid-cols-2">
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-xs">
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">
+                      Scored Accounts ({batch.scored_count}) · ARR at Risk ${batch.total_arr_at_risk.toLocaleString()}
+                    </h3>
+                    <div className="space-y-2 tabular-nums">
+                      {batch.predictions.map((p) => (
+                        <div key={p.row_index} className="flex items-center justify-between rounded-lg border border-slate-100 px-3 py-2">
+                          <span>Row #{p.row_index + 1} · C{p.cluster_id}</span>
+                          <span className={`rounded px-2 py-0.5 text-[10px] font-bold ring-1 ring-inset ${tierBadge(p.risk_tier)}`}>
+                            {p.risk_tier} ({(p.churn_prob * 100).toFixed(1)}%)
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm text-xs">
+                    <h3 className="mb-3 text-sm font-semibold text-slate-900">2-Sample KS Drift Report</h3>
+                    <table className="min-w-full divide-y divide-slate-200 tabular-nums">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="py-1.5">Feature</th>
+                          <th className="py-1.5">KS Stat</th>
+                          <th className="py-1.5">p-value</th>
+                          <th className="py-1.5">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {batch.drift_report.map((d) => (
+                          <tr key={d.feature}>
+                            <td className="py-1.5 font-mono text-[11px]">{d.feature}</td>
+                            <td className="py-1.5">{d.ks_stat}</td>
+                            <td className="py-1.5">{d.p_value}</td>
+                            <td className="py-1.5">
+                              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${d.drift_detected ? "bg-rose-50 text-rose-700" : "bg-emerald-50 text-emerald-700"}`}>
+                                {d.drift_detected ? "DRIFT" : "OK"}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
               )}

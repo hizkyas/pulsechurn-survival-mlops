@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "PulseChurn — Survival Analysis, Calibration & Causal Uplift Studio",
+  title: "PulseChurn — Survival Analysis, Calibration & Churn Intelligence Studio",
   description:
-    "Data Science platform combining Kaplan-Meier Survival Analysis, Isotonic Calibration, X-Learner Causal Uplift, Qini ROI optimization, and SHAP explainability.",
+    "Enterprise Data Science platform combining Kaplan-Meier Survival Analysis, Hazard Ratios, Isotonic Calibration, Conformal Uncertainty, KS Drift & SHAP.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
