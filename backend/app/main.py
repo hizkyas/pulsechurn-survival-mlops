@@ -21,7 +21,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Customer Churn, Survival Analysis (Kaplan-Meier/C-index), Probability Calibration & Causal Uplift Modeling.",
+        description="Enterprise Customer Churn Forecasting, Kaplan-Meier Survival Analysis, Hazard Ratios, Isotonic Calibration, Conformal Uncertainty & KS Drift.",
         lifespan=lifespan,
     )
 
