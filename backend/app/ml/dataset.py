@@ -1,16 +1,4 @@
-"""Realistic SaaS/Subscription customer cohort generator with causal treatment & survival times.
-
-Generates n=3,000 customers with:
-- Features: tenure_months, monthly_spend, usage_drop_pct, support_tickets_30d,
-  nps_score, seats_active, is_annual_contract, auto_renew
-- Randomized/quasi-experimental retention offer (`treatment` in {0, 1})
-- Heterogeneous Treatment Effect (CATE) so causal uplift models can separate:
-  * Persuadables (month-to-month, moderate usage drop, responsive to offer)
-  * Sure Things (annual auto-renew, high NPS, low churn regardless)
-  * Lost Causes (severe usage collapse + high support friction)
-  * Sleeping Dogs (high-NPS annual users annoyed by unnecessary outreach)
-- Right-censored survival time `duration_months` and event indicator `churned`
-"""
+"""Realistic SaaS/Subscription customer cohort generator for Survival & Churn Forecasting."""
 
 from __future__ import annotations
 
@@ -53,50 +41,28 @@ def generate_saas_cohort(n_samples: int = 3000, seed: int = 42) -> dict:
         ]
     )
 
-    # Treatment: 50% randomized retention offer (e.g. 20% discount + CSM check-in)
-    treatment = (rng.random(n_samples) < 0.50).astype(int)
-
-    # Baseline churn log-odds (without treatment)
-    logit_base = (
+    logit_churn = (
         -1.35
         - 0.038 * tenure
-        + 0.042 * usage_drop
-        + 0.28 * tickets
-        - 0.24 * nps
-        - 0.95 * is_annual
-        - 0.55 * auto_renew
+        + 0.044 * usage_drop
+        + 0.29 * tickets
+        - 0.25 * nps
+        - 0.98 * is_annual
+        - 0.56 * auto_renew
     )
-    p_base = 1.0 / (1.0 + np.exp(-logit_base))
+    p_churn = np.clip(1.0 / (1.0 + np.exp(-logit_churn)), 0.01, 0.98)
+    churned = (rng.random(n_samples) < p_churn).astype(int)
 
-    # Heterogeneous treatment effect (positive = reduces churn!)
-    # Persuadables: month-to-month, usage_drop in [20, 65], tenure >= 3
-    persuadable_score = (
-        (1.0 - is_annual) * 0.18
-        + np.where((usage_drop >= 20) & (usage_drop <= 65), 0.16, 0.0)
-        + np.where(tickets >= 2, 0.08, 0.0)
-        - np.where((is_annual == 1) & (nps >= 8.0), 0.06, 0.0)  # slight sleeping-dog effect
-        - np.where(usage_drop > 78, 0.12, 0.0)  # lost causes don't respond
-    )
-    true_cate = np.clip(persuadable_score, -0.06, 0.36)
-
-    p_actual = np.clip(p_base - treatment * true_cate, 0.01, 0.98)
-    churned = (rng.random(n_samples) < p_actual).astype(int)
-
-    # Survival duration (months observed until churn or censoring)
-    # Higher churn probability -> shorter time-to-churn
-    hazard = np.clip(p_actual * 0.14, 0.004, 0.35)
+    hazard = np.clip(p_churn * 0.14, 0.004, 0.35)
     raw_event_time = rng.exponential(1.0 / hazard)
     censor_time = rng.uniform(6.0, 36.0, n_samples)
     duration_months = np.round(np.clip(np.minimum(raw_event_time, censor_time), 0.5, 36.0), 1)
-    # Ensure churned customers didn't exceed observation horizon artificially
     event_observed = ((raw_event_time <= censor_time) | (churned == 1)).astype(int)
 
     customer_ids = [f"CUST-{10000 + i}" for i in range(n_samples)]
     return {
         "X": X,
         "y_churn": churned,
-        "treatment": treatment,
-        "true_cate": np.round(true_cate, 4),
         "duration_months": duration_months,
         "event_observed": event_observed,
         "customer_ids": customer_ids,

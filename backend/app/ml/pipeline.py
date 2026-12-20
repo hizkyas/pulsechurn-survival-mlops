@@ -1,7 +1,8 @@
-"""End-to-end PulseChurn ML training, calibration, SHAP attribution, ROI simulation & PSI drift."""
+"""End-to-end PulseChurn ML training, Isotonic Calibration, Conformal Uncertainty, Drift & SHAP."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 from datetime import datetime, timezone
@@ -10,17 +11,18 @@ from typing import Any
 
 import joblib
 import numpy as np
+from scipy.stats import ks_2samp
 from sklearn.calibration import CalibratedClassifierCV, calibration_curve
-from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+from sklearn.cluster import KMeans
+from sklearn.ensemble import HistGradientBoostingClassifier, IsolationForest, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score
+from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score, silhouette_score
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from app.ml.dataset import FEATURE_NAMES, generate_saas_cohort
 from app.ml.survival import build_survival_analysis
-from app.ml.uplift import TLearnerUplift, XLearnerUplift, cross_validated_uplift_eval, segment_customer
 
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
 BUNDLE_PATH = ARTIFACTS_DIR / "pulsechurn_bundle.joblib"
@@ -30,11 +32,27 @@ _lock = threading.Lock()
 _cache: tuple[dict[str, Any], dict[str, Any]] | None = None
 
 
+def assign_risk_tier(prob: float) -> str:
+    if prob >= 0.65:
+        return "Critical"
+    if prob >= 0.40:
+        return "High"
+    if prob >= 0.20:
+        return "Moderate"
+    return "Low"
+
+
+def _compute_conformal_margin(cal_probs: np.ndarray, y: np.ndarray, alpha: float = 0.10) -> float:
+    """Split/OOF conformal non-conformity quantile for 90% probability prediction bands."""
+    residuals = np.abs(y - cal_probs)
+    q = float(np.quantile(residuals, 1.0 - alpha))
+    return round(min(q, 0.45), 4)
+
+
 def train_and_save() -> dict[str, Any]:
     ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     ds = generate_saas_cohort(n_samples=3000, seed=42)
     X, y = ds["X"], ds["y_churn"]
-    treatment = ds["treatment"]
     durations, events = ds["duration_months"], ds["event_observed"]
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
@@ -62,11 +80,13 @@ def train_and_save() -> dict[str, Any]:
             best_name = name
             best_oof_probs = oof
 
-    # Calibrate best model with Isotonic Regression
+    # Isotonic Calibration
     calibrated = CalibratedClassifierCV(candidates[best_name], method="isotonic", cv=5)
     cal_oof = cross_val_predict(calibrated, X, y, cv=cv, method="predict_proba")[:, 1]
     cal_brier = float(brier_score_loss(y, cal_oof))
     calibrated.fit(X, y)
+
+    conformal_margin = _compute_conformal_margin(cal_oof, y, alpha=0.10)
 
     prob_true, prob_pred = calibration_curve(y, cal_oof, n_bins=8, strategy="uniform")
     cal_curve = [
@@ -74,24 +94,27 @@ def train_and_save() -> dict[str, Any]:
         for t, p in zip(prob_true, prob_pred)
     ]
 
-    # Survival Analysis (Kaplan-Meier + C-index)
+    # Survival Analysis + Hazard Ratios
     survival_summary = build_survival_analysis(X, durations, events, cal_oof)
 
-    # Causal Uplift Modeling (T-Learner vs X-Learner)
-    uplift_eval = cross_validated_uplift_eval(X, treatment, y)
-    uplift_model = (
-        XLearnerUplift().fit(X, treatment, y)
-        if uplift_eval["selected_model"] == "x_learner"
-        else TLearnerUplift().fit(X, treatment, y)
-    )
+    # Unsupervised Cohort Clustering (KMeans k=4) & Anomaly Detection (IsolationForest)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(X)
+    kmeans = KMeans(n_clusters=4, n_init=15, random_state=42).fit(Xs)
+    sil_score = round(float(silhouette_score(Xs, kmeans.labels_)), 4)
+    iso = IsolationForest(n_estimators=150, contamination=0.05, random_state=42).fit(Xs)
 
-    oof_cate = uplift_eval["oof_cate"]
-    segments = [segment_customer(float(p), float(c)) for p, c in zip(cal_oof, oof_cate)]
-    seg_counts = {s: segments.count(s) for s in ("Persuadable", "Sure Thing", "Lost Cause", "Sleeping Dog")}
+    tiers = [assign_risk_tier(float(p)) for p in cal_oof]
+    tier_counts = {t: tiers.count(t) for t in ("Critical", "High", "Moderate", "Low")}
 
-    # Store top customer sample records for instant Customer Explorer UI
+    arr = X[:, 1] * 12.0
+    total_arr = float(np.sum(arr))
+    expected_arr_at_risk = float(np.sum(arr * cal_oof))
+
     customers = []
-    for i in range(120):
+    for i in range(150):
+        p = float(cal_oof[i])
+        annual_val = round(float(arr[i]), 2)
         customers.append(
             {
                 "customer_id": ds["customer_ids"][i],
@@ -102,31 +125,41 @@ def train_and_save() -> dict[str, Any]:
                 "nps_score": float(X[i, 4]),
                 "seats_active": int(X[i, 5]),
                 "contract": "Annual" if X[i, 6] == 1.0 else "Monthly",
-                "churn_prob": round(float(cal_oof[i]), 4),
-                "uplift_cate": round(float(oof_cate[i]), 4),
-                "segment": segments[i],
-                "annual_value": round(float(X[i, 1] * 12.0), 2),
+                "churn_prob": round(p, 4),
+                "ci_low": round(max(0.0, p - conformal_margin), 4),
+                "ci_high": round(min(1.0, p + conformal_margin), 4),
+                "risk_tier": tiers[i],
+                "cluster_id": int(kmeans.labels_[i]),
+                "is_anomaly": bool(iso.predict(Xs[i : i + 1])[0] == -1),
+                "annual_value": annual_val,
+                "arr_at_risk": round(annual_val * p, 2),
             }
         )
 
     bundle = {
-        "version": "pc-ml-v1.0.0",
+        "version": "pc-ml-v2.0.0",
         "trained_at": datetime.now(timezone.utc).isoformat(),
         "churn_model": calibrated,
-        "uplift_model": uplift_model,
+        "scaler": scaler,
+        "kmeans": kmeans,
+        "iso_forest": iso,
+        "conformal_margin_90": conformal_margin,
         "X_ref": X,
         "cal_probs_ref": cal_oof,
-        "cate_ref": oof_cate,
         "customers": customers,
-        "baseline_means": [round(float(v), 2) for v in np.mean(X, axis=0)],
     }
     joblib.dump(bundle, BUNDLE_PATH, compress=3)
+    sha256 = hashlib.sha256(BUNDLE_PATH.read_bytes()).hexdigest()
 
     card = {
         "model_version": bundle["version"],
         "trained_at": bundle["trained_at"],
+        "artifact_sha256": sha256,
         "cohort_size": int(len(X)),
         "churn_rate_pct": round(float(np.mean(y) * 100.0), 2),
+        "total_cohort_arr": round(total_arr, 2),
+        "expected_arr_at_risk": round(expected_arr_at_risk, 2),
+        "conformal_margin_90": conformal_margin,
         "churn_classifier": {
             "selected_model": best_name,
             "calibration_method": "isotonic",
@@ -138,13 +171,10 @@ def train_and_save() -> dict[str, Any]:
             "calibration_curve": cal_curve,
         },
         "survival_analysis": survival_summary,
-        "causal_uplift": {
-            "selected_model": uplift_eval["selected_model"],
-            "t_learner_auuc": uplift_eval["t_learner_auuc"],
-            "x_learner_auuc": uplift_eval["x_learner_auuc"],
-            "overall_ate_pct": uplift_eval["qini"]["overall_ate_pct"],
-            "qini_curve": uplift_eval["qini"]["curve"],
-            "segment_counts": seg_counts,
+        "segmentation": {
+            "kmeans_k": 4,
+            "silhouette_score": sil_score,
+            "risk_tier_counts": tier_counts,
         },
     }
     CARD_PATH.write_text(json.dumps(card, indent=2), encoding="utf-8")
@@ -195,51 +225,90 @@ def explain_customer_shap(customer_idx: int) -> dict[str, Any]:
         for f, v, d in zip(FEATURE_NAMES, x_vec, deltas)
     ]
     items.sort(key=lambda d: abs(d["shap_contribution"]), reverse=True)
+    cust = bundle["customers"][customer_idx]
     return {
-        "customer_id": bundle["customers"][customer_idx]["customer_id"],
+        "customer_id": cust["customer_id"],
         "base_churn_prob": round(base_prob, 4),
         "predicted_churn_prob": round(pred_prob, 4),
-        "uplift_cate": bundle["customers"][customer_idx]["uplift_cate"],
-        "segment": bundle["customers"][customer_idx]["segment"],
+        "ci_low": cust["ci_low"],
+        "ci_high": cust["ci_high"],
+        "risk_tier": cust["risk_tier"],
+        "arr_at_risk": cust["arr_at_risk"],
         "contributions": items,
     }
 
 
-def simulate_retention_roi(budget: float, offer_cost: float = 45.0, ltv_months: int = 12) -> dict[str, Any]:
-    """Compare Causal Uplift targeting vs. Naive High-Churn targeting under a fixed budget."""
+def score_batch_rows(rows: list[list[float]]) -> dict[str, Any]:
+    """Batch-score customer feature matrices with calibrated probabilities, conformal bands & drift."""
+    bundle, _ = ensure_loaded()
+    X_batch = np.array(rows, dtype=float)
+    X_ref = bundle["X_ref"]
+    probs = bundle["churn_model"].predict_proba(X_batch)[:, 1]
+    margin = float(bundle["conformal_margin_90"])
+    Xs = bundle["scaler"].transform(X_batch)
+    clusters = bundle["kmeans"].predict(Xs)
+    anomalies = bundle["iso_forest"].predict(Xs) == -1
+
+    # Compute 2-sample Kolmogorov-Smirnov drift test per feature vs training baseline
+    drift = []
+    for idx, fname in enumerate(FEATURE_NAMES):
+        stat, pval = ks_2samp(X_ref[:, idx], X_batch[:, idx])
+        drift.append(
+            {
+                "feature": fname,
+                "ks_stat": round(float(stat), 4),
+                "p_value": round(float(pval), 4),
+                "drift_detected": bool(pval < 0.05 and stat >= 0.15),
+            }
+        )
+
+    scored = []
+    total_arr_risk = 0.0
+    for i in range(len(X_batch)):
+        p = float(probs[i])
+        arr = float(X_batch[i, 1] * 12.0)
+        arr_risk = round(arr * p, 2)
+        total_arr_risk += arr_risk
+        scored.append(
+            {
+                "row_index": i,
+                "churn_prob": round(p, 4),
+                "ci_low": round(max(0.0, p - margin), 4),
+                "ci_high": round(min(1.0, p + margin), 4),
+                "risk_tier": assign_risk_tier(p),
+                "cluster_id": int(clusters[i]),
+                "is_anomaly": bool(anomalies[i]),
+                "arr_at_risk": arr_risk,
+            }
+        )
+
+    return {
+        "scored_count": len(scored),
+        "total_arr_at_risk": round(total_arr_risk, 2),
+        "drift_report": drift,
+        "predictions": scored,
+    }
+
+
+def simulate_revenue_threshold(threshold: float, save_rate: float = 0.35, outreach_cost: float = 45.0) -> dict[str, Any]:
+    """Cost-weighted threshold optimization: evaluate ARR protected vs outreach cost."""
     bundle, _ = ensure_loaded()
     X = bundle["X_ref"]
     probs = bundle["cal_probs_ref"]
-    cates = bundle["cate_ref"]
-    ltv = X[:, 1] * ltv_months
+    arr = X[:, 1] * 12.0
 
-    max_targets = min(len(X), max(1, int(budget // max(offer_cost, 1.0))))
-    total_spend = round(max_targets * offer_cost, 2)
-
-    # Strategy A: Causal Uplift (maximize expected retained LTV = CATE * LTV)
-    uplift_order = np.argsort(-(cates * ltv))[:max_targets]
-    uplift_retained = float(np.sum(np.maximum(cates[uplift_order], 0.0)))
-    uplift_saved_rev = float(np.sum(np.maximum(cates[uplift_order], 0.0) * ltv[uplift_order]))
-
-    # Strategy B: Naive (target highest churn probability)
-    naive_order = np.argsort(-probs)[:max_targets]
-    naive_retained = float(np.sum(np.maximum(cates[naive_order], 0.0)))
-    naive_saved_rev = float(np.sum(np.maximum(cates[naive_order], 0.0) * ltv[naive_order]))
+    flagged = probs >= threshold
+    n_flagged = int(np.sum(flagged))
+    outreach_spend = round(n_flagged * outreach_cost, 2)
+    arr_flagged = float(np.sum(arr[flagged] * probs[flagged]))
+    arr_saved = round(arr_flagged * save_rate, 2)
 
     return {
-        "budget": budget,
-        "offer_cost": offer_cost,
-        "customers_targeted": max_targets,
-        "total_spend": total_spend,
-        "uplift_strategy": {
-            "expected_customers_saved": round(uplift_retained, 1),
-            "expected_revenue_saved": round(uplift_saved_rev, 2),
-            "net_roi_dollars": round(uplift_saved_rev - total_spend, 2),
-        },
-        "naive_high_churn_strategy": {
-            "expected_customers_saved": round(naive_retained, 1),
-            "expected_revenue_saved": round(naive_saved_rev, 2),
-            "net_roi_dollars": round(naive_saved_rev - total_spend, 2),
-        },
-        "incremental_lift_dollars": round(uplift_saved_rev - naive_saved_rev, 2),
+        "threshold": round(threshold, 2),
+        "accounts_flagged": n_flagged,
+        "pct_cohort_flagged": round((n_flagged / len(X)) * 100.0, 1),
+        "outreach_cost_total": outreach_spend,
+        "expected_arr_at_risk_flagged": round(arr_flagged, 2),
+        "expected_arr_saved": arr_saved,
+        "net_arr_impact": round(arr_saved - outreach_spend, 2),
     }
