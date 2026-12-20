@@ -1,0 +1,15 @@
+{
+  "title": "PulseChurn API & Model Serving",
+  "uid": "pulsechurn-obs",
+  "schemaVersion": 39,
+  "version": 1,
+  "panels": [
+    {
+      "id": 1,
+      "title": "HTTP Requests / sec",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "targets": [{ "expr": "sum by (path, status) (rate(pulsechurn_http_requests_total[1m]))", "legendFormat": "{{path}} ({{status}})" }]
+    }
+  ]
+}

@@ -1,76 +1,122 @@
 {
-  "model_version": "pc-ml-v1.0.0",
-  "trained_at": "2026-12-20T13:19:50.811382+00:00",
+  "model_version": "pc-ml-v2.0.0",
+  "trained_at": "2026-12-20T13:36:13.887760+00:00",
+  "artifact_sha256": "6a0ff61a4442cbd04ca6d694aed9ba36716ab8b40493d3fff4fec1a744478de4",
   "cohort_size": 3000,
-  "churn_rate_pct": 9.8,
+  "churn_rate_pct": 16.77,
+  "total_cohort_arr": 5706936.96,
+  "expected_arr_at_risk": 970692.62,
+  "conformal_margin_90": 0.45,
   "churn_classifier": {
     "selected_model": "logistic_regression",
     "calibration_method": "isotonic",
-    "cv_roc_auc": 0.8127,
-    "cv_pr_auc": 0.431,
-    "raw_brier": 0.0707,
-    "calibrated_brier": 0.0705,
+    "cv_roc_auc": 0.8385,
+    "cv_pr_auc": 0.5494,
+    "raw_brier": 0.1028,
+    "calibrated_brier": 0.1035,
     "model_comparison": [
       {
         "model": "logistic_regression",
-        "cv_roc_auc": 0.8127,
-        "cv_pr_auc": 0.4377,
-        "brier_score": 0.0707
+        "cv_roc_auc": 0.8385,
+        "cv_pr_auc": 0.5611,
+        "brier_score": 0.1028
       },
       {
         "model": "random_forest",
-        "cv_roc_auc": 0.7843,
-        "cv_pr_auc": 0.3938,
-        "brier_score": 0.0736
+        "cv_roc_auc": 0.8189,
+        "cv_pr_auc": 0.5184,
+        "brier_score": 0.1074
       },
       {
         "model": "hist_gradient_boosting",
-        "cv_roc_auc": 0.7735,
-        "cv_pr_auc": 0.3567,
-        "brier_score": 0.0774
+        "cv_roc_auc": 0.8085,
+        "cv_pr_auc": 0.5047,
+        "brier_score": 0.1099
       }
     ],
     "calibration_curve": [
       {
-        "predicted": 0.046,
-        "observed": 0.048
+        "predicted": 0.044,
+        "observed": 0.051
       },
       {
-        "predicted": 0.18,
-        "observed": 0.178
+        "predicted": 0.182,
+        "observed": 0.168
       },
       {
-        "predicted": 0.307,
-        "observed": 0.29
+        "predicted": 0.305,
+        "observed": 0.326
       },
       {
-        "predicted": 0.43,
-        "observed": 0.425
+        "predicted": 0.413,
+        "observed": 0.388
       },
       {
-        "predicted": 0.54,
-        "observed": 0.636
+        "predicted": 0.574,
+        "observed": 0.634
       },
       {
-        "predicted": 0.675,
-        "observed": 0.619
+        "predicted": 0.676,
+        "observed": 0.631
       },
       {
-        "predicted": 0.826,
-        "observed": 0.857
+        "predicted": 0.831,
+        "observed": 0.697
       },
       {
-        "predicted": 0.958,
-        "observed": 0.85
+        "predicted": 0.93,
+        "observed": 0.885
       }
     ]
   },
   "survival_analysis": {
-    "concordance_index": 0.7409,
+    "concordance_index": 0.8005,
     "median_survival_months": {
-      "monthly_contract": 35.8,
+      "monthly_contract": 28.3,
       "annual_contract": null
     },
+    "hazard_ratios": [
+      {
+        "feature": "usage_drop_pct",
+        "hazard_ratio": 2.173,
+        "direction": "increases_risk"
+      },
+      {
+        "feature": "support_tickets_30d",
+        "hazard_ratio": 1.6,
+        "direction": "increases_risk"
+      },
+      {
+        "feature": "tenure_months",
+        "hazard_ratio": 0.562,
+        "direction": "protective"
+      },
+      {
+        "feature": "is_annual_contract",
+        "hazard_ratio": 0.609,
+        "direction": "protective"
+      },
+      {
+        "feature": "nps_score",
+        "hazard_ratio": 0.618,
+        "direction": "protective"
+      },
+      {
+        "feature": "auto_renew",
+        "hazard_ratio": 0.825,
+        "direction": "protective"
+      },
+      {
+        "feature": "monthly_spend",
+        "hazard_ratio": 1.149,
+        "direction": "increases_risk"
+      },
+      {
+        "feature": "seats_active",
+        "hazard_ratio": 0.908,
+        "direction": "protective"
+      }
+    ],
     "curves": {
       "overall": [
         {
@@ -79,119 +125,119 @@
           "at_risk": 3000
         },
         {
-          "month": 1.5,
-          "survival_prob": 0.9757,
-          "at_risk": 2930
-        },
-        {
-          "month": 2.7,
+          "month": 1.7,
           "survival_prob": 0.9613,
-          "at_risk": 2889
+          "at_risk": 2892
         },
         {
-          "month": 3.9,
-          "survival_prob": 0.9437,
-          "at_risk": 2837
+          "month": 3.0,
+          "survival_prob": 0.9363,
+          "at_risk": 2812
         },
         {
-          "month": 5.1,
-          "survival_prob": 0.9267,
-          "at_risk": 2785
+          "month": 4.3,
+          "survival_prob": 0.917,
+          "at_risk": 2756
         },
         {
-          "month": 6.3,
-          "survival_prob": 0.9117,
-          "at_risk": 2726
+          "month": 5.7,
+          "survival_prob": 0.8903,
+          "at_risk": 2675
         },
         {
-          "month": 7.5,
-          "survival_prob": 0.8952,
-          "at_risk": 2578
+          "month": 7.0,
+          "survival_prob": 0.8627,
+          "at_risk": 2529
         },
         {
-          "month": 8.7,
-          "survival_prob": 0.8764,
-          "at_risk": 2424
+          "month": 8.3,
+          "survival_prob": 0.8401,
+          "at_risk": 2358
         },
         {
-          "month": 9.9,
-          "survival_prob": 0.8609,
-          "at_risk": 2289
+          "month": 9.7,
+          "survival_prob": 0.814,
+          "at_risk": 2176
         },
         {
-          "month": 11.1,
-          "survival_prob": 0.8435,
-          "at_risk": 2140
+          "month": 11.0,
+          "survival_prob": 0.7919,
+          "at_risk": 2026
         },
         {
-          "month": 12.3,
-          "survival_prob": 0.8308,
-          "at_risk": 1996
+          "month": 12.4,
+          "survival_prob": 0.7722,
+          "at_risk": 1884
         },
         {
-          "month": 13.5,
-          "survival_prob": 0.8163,
-          "at_risk": 1868
+          "month": 13.8,
+          "survival_prob": 0.7549,
+          "at_risk": 1737
         },
         {
-          "month": 14.8,
-          "survival_prob": 0.8046,
-          "at_risk": 1730
+          "month": 15.1,
+          "survival_prob": 0.7302,
+          "at_risk": 1591
         },
         {
-          "month": 16.1,
-          "survival_prob": 0.7887,
-          "at_risk": 1603
+          "month": 16.6,
+          "survival_prob": 0.7079,
+          "at_risk": 1441
         },
         {
-          "month": 17.3,
-          "survival_prob": 0.7761,
-          "at_risk": 1499
+          "month": 18.0,
+          "survival_prob": 0.6889,
+          "at_risk": 1322
         },
         {
-          "month": 18.8,
-          "survival_prob": 0.7626,
-          "at_risk": 1362
+          "month": 19.5,
+          "survival_prob": 0.6666,
+          "at_risk": 1180
         },
         {
-          "month": 20.4,
-          "survival_prob": 0.7471,
-          "at_risk": 1207
+          "month": 20.8,
+          "survival_prob": 0.6524,
+          "at_risk": 1082
         },
         {
-          "month": 21.9,
-          "survival_prob": 0.7348,
-          "at_risk": 1084
+          "month": 22.3,
+          "survival_prob": 0.634,
+          "at_risk": 953
         },
         {
           "month": 23.8,
-          "survival_prob": 0.7185,
-          "at_risk": 917
+          "survival_prob": 0.6124,
+          "at_risk": 842
         },
         {
-          "month": 25.4,
-          "survival_prob": 0.7042,
-          "at_risk": 799
+          "month": 25.1,
+          "survival_prob": 0.594,
+          "at_risk": 730
         },
         {
-          "month": 27.2,
-          "survival_prob": 0.6868,
-          "at_risk": 637
+          "month": 26.6,
+          "survival_prob": 0.5746,
+          "at_risk": 616
         },
         {
-          "month": 30.0,
-          "survival_prob": 0.6667,
-          "at_risk": 425
+          "month": 28.6,
+          "survival_prob": 0.5454,
+          "at_risk": 473
         },
         {
-          "month": 33.4,
-          "survival_prob": 0.6319,
-          "at_risk": 195
+          "month": 30.3,
+          "survival_prob": 0.5186,
+          "at_risk": 356
         },
         {
-          "month": 35.8,
-          "survival_prob": 0.5101,
-          "at_risk": 17
+          "month": 32.1,
+          "survival_prob": 0.4828,
+          "at_risk": 240
+        },
+        {
+          "month": 35.0,
+          "survival_prob": 0.4321,
+          "at_risk": 68
         }
       ],
       "annual_contract": [
@@ -201,119 +247,119 @@
           "at_risk": 1199
         },
         {
-          "month": 1.0,
-          "survival_prob": 0.9883,
-          "at_risk": 1186
+          "month": 1.5,
+          "survival_prob": 0.9775,
+          "at_risk": 1175
         },
         {
-          "month": 1.9,
-          "survival_prob": 0.9817,
-          "at_risk": 1179
-        },
-        {
-          "month": 3.0,
-          "survival_prob": 0.9708,
-          "at_risk": 1166
-        },
-        {
-          "month": 3.8,
+          "month": 2.4,
           "survival_prob": 0.9633,
-          "at_risk": 1157
+          "at_risk": 1156
         },
         {
-          "month": 4.5,
-          "survival_prob": 0.9541,
-          "at_risk": 1146
+          "month": 3.4,
+          "survival_prob": 0.9458,
+          "at_risk": 1135
         },
         {
-          "month": 5.3,
-          "survival_prob": 0.945,
-          "at_risk": 1134
+          "month": 4.9,
+          "survival_prob": 0.9333,
+          "at_risk": 1122
         },
         {
-          "month": 6.4,
-          "survival_prob": 0.9341,
-          "at_risk": 1114
+          "month": 6.1,
+          "survival_prob": 0.9208,
+          "at_risk": 1105
         },
         {
-          "month": 7.5,
-          "survival_prob": 0.9238,
-          "at_risk": 1060
+          "month": 7.0,
+          "survival_prob": 0.9063,
+          "at_risk": 1053
         },
         {
-          "month": 8.4,
-          "survival_prob": 0.9158,
-          "at_risk": 1017
+          "month": 8.2,
+          "survival_prob": 0.8941,
+          "at_risk": 1006
         },
         {
           "month": 9.2,
-          "survival_prob": 0.9057,
-          "at_risk": 982
+          "survival_prob": 0.8823,
+          "at_risk": 955
         },
         {
-          "month": 10.2,
-          "survival_prob": 0.8954,
-          "at_risk": 932
+          "month": 10.6,
+          "survival_prob": 0.8718,
+          "at_risk": 903
         },
         {
-          "month": 11.2,
-          "survival_prob": 0.8845,
-          "at_risk": 881
+          "month": 11.7,
+          "survival_prob": 0.859,
+          "at_risk": 858
         },
         {
-          "month": 12.5,
-          "survival_prob": 0.8731,
-          "at_risk": 824
+          "month": 12.7,
+          "survival_prob": 0.8447,
+          "at_risk": 816
         },
         {
-          "month": 13.3,
-          "survival_prob": 0.8645,
-          "at_risk": 789
+          "month": 14.3,
+          "survival_prob": 0.8329,
+          "at_risk": 750
         },
         {
-          "month": 14.9,
-          "survival_prob": 0.8507,
-          "at_risk": 723
+          "month": 15.2,
+          "survival_prob": 0.8226,
+          "at_risk": 705
         },
         {
-          "month": 16.0,
-          "survival_prob": 0.8361,
-          "at_risk": 679
+          "month": 16.3,
+          "survival_prob": 0.8082,
+          "at_risk": 661
         },
         {
-          "month": 17.5,
-          "survival_prob": 0.8209,
-          "at_risk": 633
+          "month": 17.4,
+          "survival_prob": 0.7892,
+          "at_risk": 613
         },
         {
-          "month": 19.0,
-          "survival_prob": 0.8099,
-          "at_risk": 576
+          "month": 19.2,
+          "survival_prob": 0.7717,
+          "at_risk": 551
         },
         {
-          "month": 21.2,
-          "survival_prob": 0.7989,
-          "at_risk": 492
+          "month": 20.7,
+          "survival_prob": 0.757,
+          "at_risk": 494
         },
         {
-          "month": 23.4,
-          "survival_prob": 0.7845,
-          "at_risk": 406
+          "month": 21.7,
+          "survival_prob": 0.7377,
+          "at_risk": 449
         },
         {
-          "month": 28.0,
-          "survival_prob": 0.7659,
-          "at_risk": 236
+          "month": 24.1,
+          "survival_prob": 0.7179,
+          "at_risk": 369
         },
         {
-          "month": 30.1,
-          "survival_prob": 0.7381,
-          "at_risk": 164
+          "month": 25.5,
+          "survival_prob": 0.6969,
+          "at_risk": 312
         },
         {
-          "month": 35.3,
-          "survival_prob": 0.6607,
-          "at_risk": 19
+          "month": 27.0,
+          "survival_prob": 0.6753,
+          "at_risk": 266
+        },
+        {
+          "month": 29.4,
+          "survival_prob": 0.6476,
+          "at_risk": 194
+        },
+        {
+          "month": 34.7,
+          "survival_prob": 0.5928,
+          "at_risk": 47
         }
       ],
       "monthly_contract": [
@@ -324,238 +370,238 @@
         },
         {
           "month": 1.5,
-          "survival_prob": 0.9695,
-          "at_risk": 1748
+          "survival_prob": 0.9572,
+          "at_risk": 1729
         },
         {
           "month": 2.7,
-          "survival_prob": 0.9522,
-          "at_risk": 1719
+          "survival_prob": 0.9323,
+          "at_risk": 1681
         },
         {
-          "month": 3.7,
-          "survival_prob": 0.9367,
-          "at_risk": 1690
+          "month": 3.9,
+          "survival_prob": 0.9084,
+          "at_risk": 1638
         },
         {
-          "month": 4.9,
-          "survival_prob": 0.9167,
-          "at_risk": 1654
+          "month": 5.2,
+          "survival_prob": 0.8823,
+          "at_risk": 1593
         },
         {
-          "month": 6.0,
-          "survival_prob": 0.9012,
-          "at_risk": 1628
+          "month": 6.3,
+          "survival_prob": 0.8506,
+          "at_risk": 1530
         },
         {
-          "month": 7.0,
-          "survival_prob": 0.886,
-          "at_risk": 1556
+          "month": 7.5,
+          "survival_prob": 0.8229,
+          "at_risk": 1427
         },
         {
-          "month": 8.1,
-          "survival_prob": 0.8627,
-          "at_risk": 1473
+          "month": 8.7,
+          "survival_prob": 0.7939,
+          "at_risk": 1328
         },
         {
-          "month": 9.2,
-          "survival_prob": 0.8454,
-          "at_risk": 1390
+          "month": 9.9,
+          "survival_prob": 0.7644,
+          "at_risk": 1226
         },
         {
-          "month": 10.2,
-          "survival_prob": 0.8304,
-          "at_risk": 1315
-        },
-        {
-          "month": 11.5,
-          "survival_prob": 0.8129,
-          "at_risk": 1227
-        },
-        {
-          "month": 12.6,
-          "survival_prob": 0.7952,
-          "at_risk": 1141
-        },
-        {
-          "month": 13.7,
-          "survival_prob": 0.7808,
-          "at_risk": 1068
-        },
-        {
-          "month": 15.0,
-          "survival_prob": 0.7694,
-          "at_risk": 990
-        },
-        {
-          "month": 16.6,
-          "survival_prob": 0.7532,
-          "at_risk": 909
-        },
-        {
-          "month": 17.7,
+          "month": 11.2,
           "survival_prob": 0.7395,
-          "at_risk": 841
+          "at_risk": 1131
         },
         {
-          "month": 19.2,
-          "survival_prob": 0.7266,
-          "at_risk": 760
+          "month": 12.4,
+          "survival_prob": 0.7201,
+          "at_risk": 1055
         },
         {
-          "month": 20.7,
-          "survival_prob": 0.7054,
-          "at_risk": 672
+          "month": 14.0,
+          "survival_prob": 0.6987,
+          "at_risk": 956
         },
         {
-          "month": 22.7,
-          "survival_prob": 0.6887,
-          "at_risk": 585
+          "month": 15.2,
+          "survival_prob": 0.6666,
+          "at_risk": 876
         },
         {
-          "month": 24.5,
-          "survival_prob": 0.671,
-          "at_risk": 509
+          "month": 16.8,
+          "survival_prob": 0.6422,
+          "at_risk": 784
         },
         {
-          "month": 26.3,
-          "survival_prob": 0.6451,
-          "at_risk": 421
+          "month": 18.4,
+          "survival_prob": 0.6225,
+          "at_risk": 710
         },
         {
-          "month": 28.7,
-          "survival_prob": 0.6243,
-          "at_risk": 310
+          "month": 19.7,
+          "survival_prob": 0.5979,
+          "at_risk": 636
         },
         {
-          "month": 33.4,
-          "survival_prob": 0.5882,
-          "at_risk": 118
+          "month": 21.6,
+          "survival_prob": 0.5741,
+          "at_risk": 555
         },
         {
-          "month": 35.8,
-          "survival_prob": 0.4426,
-          "at_risk": 14
+          "month": 23.1,
+          "survival_prob": 0.5522,
+          "at_risk": 490
+        },
+        {
+          "month": 24.8,
+          "survival_prob": 0.526,
+          "at_risk": 420
+        },
+        {
+          "month": 26.5,
+          "survival_prob": 0.5052,
+          "at_risk": 342
+        },
+        {
+          "month": 28.3,
+          "survival_prob": 0.4759,
+          "at_risk": 268
+        },
+        {
+          "month": 29.9,
+          "survival_prob": 0.4448,
+          "at_risk": 208
+        },
+        {
+          "month": 31.7,
+          "survival_prob": 0.3998,
+          "at_risk": 145
+        },
+        {
+          "month": 35.0,
+          "survival_prob": 0.333,
+          "at_risk": 33
         }
       ],
       "high_risk": [
         {
           "month": 0.0,
           "survival_prob": 1.0,
-          "at_risk": 63
+          "at_risk": 207
         },
         {
-          "month": 0.7,
-          "survival_prob": 0.9206,
-          "at_risk": 59
+          "month": 0.8,
+          "survival_prob": 0.9179,
+          "at_risk": 192
         },
         {
           "month": 1.4,
-          "survival_prob": 0.873,
-          "at_risk": 56
+          "survival_prob": 0.8599,
+          "at_risk": 180
         },
         {
-          "month": 2.1,
-          "survival_prob": 0.8254,
-          "at_risk": 54
+          "month": 2.0,
+          "survival_prob": 0.8019,
+          "at_risk": 169
         },
         {
-          "month": 2.6,
-          "survival_prob": 0.7778,
-          "at_risk": 51
+          "month": 2.8,
+          "survival_prob": 0.7585,
+          "at_risk": 160
         },
         {
-          "month": 3.3,
-          "survival_prob": 0.746,
-          "at_risk": 48
+          "month": 3.5,
+          "survival_prob": 0.7198,
+          "at_risk": 151
         },
         {
-          "month": 3.7,
-          "survival_prob": 0.7143,
-          "at_risk": 46
+          "month": 4.1,
+          "survival_prob": 0.686,
+          "at_risk": 143
         },
         {
-          "month": 4.0,
-          "survival_prob": 0.6825,
-          "at_risk": 44
+          "month": 4.6,
+          "survival_prob": 0.657,
+          "at_risk": 137
         },
         {
-          "month": 4.3,
-          "survival_prob": 0.6508,
-          "at_risk": 42
+          "month": 5.1,
+          "survival_prob": 0.6232,
+          "at_risk": 130
         },
         {
           "month": 5.9,
-          "survival_prob": 0.6032,
+          "survival_prob": 0.5749,
+          "at_risk": 120
+        },
+        {
+          "month": 6.5,
+          "survival_prob": 0.5264,
+          "at_risk": 110
+        },
+        {
+          "month": 7.3,
+          "survival_prob": 0.4724,
+          "at_risk": 97
+        },
+        {
+          "month": 8.0,
+          "survival_prob": 0.433,
+          "at_risk": 89
+        },
+        {
+          "month": 8.6,
+          "survival_prob": 0.3982,
+          "at_risk": 81
+        },
+        {
+          "month": 9.4,
+          "survival_prob": 0.3629,
+          "at_risk": 75
+        },
+        {
+          "month": 10.0,
+          "survival_prob": 0.3271,
+          "at_risk": 66
+        },
+        {
+          "month": 10.6,
+          "survival_prob": 0.281,
+          "at_risk": 55
+        },
+        {
+          "month": 13.0,
+          "survival_prob": 0.249,
+          "at_risk": 46
+        },
+        {
+          "month": 14.2,
+          "survival_prob": 0.2103,
           "at_risk": 40
         },
         {
-          "month": 6.1,
-          "survival_prob": 0.5714,
-          "at_risk": 37
+          "month": 14.9,
+          "survival_prob": 0.1771,
+          "at_risk": 33
         },
         {
-          "month": 6.9,
-          "survival_prob": 0.5238,
-          "at_risk": 34
-        },
-        {
-          "month": 7.6,
-          "survival_prob": 0.4921,
-          "at_risk": 32
-        },
-        {
-          "month": 7.9,
-          "survival_prob": 0.4603,
-          "at_risk": 30
-        },
-        {
-          "month": 8.5,
-          "survival_prob": 0.4286,
-          "at_risk": 28
-        },
-        {
-          "month": 9.2,
-          "survival_prob": 0.381,
+          "month": 17.5,
+          "survival_prob": 0.1481,
           "at_risk": 25
         },
         {
-          "month": 10.3,
-          "survival_prob": 0.3478,
-          "at_risk": 22
-        },
-        {
-          "month": 10.9,
-          "survival_prob": 0.3147,
-          "at_risk": 20
-        },
-        {
-          "month": 12.4,
-          "survival_prob": 0.2806,
-          "at_risk": 17
-        },
-        {
-          "month": 14.7,
-          "survival_prob": 0.2443,
+          "month": 23.6,
+          "survival_prob": 0.0995,
           "at_risk": 14
         },
         {
-          "month": 19.3,
-          "survival_prob": 0.199,
-          "at_risk": 9
-        },
-        {
-          "month": 20.5,
-          "survival_prob": 0.1493,
+          "month": 27.3,
+          "survival_prob": 0.0525,
           "at_risk": 7
         },
         {
-          "month": 25.6,
-          "survival_prob": 0.0995,
-          "at_risk": 5
-        },
-        {
-          "month": 35.5,
+          "month": 33.5,
           "survival_prob": 0.0,
           "at_risk": 1
         }
@@ -564,193 +610,134 @@
         {
           "month": 0.0,
           "survival_prob": 1.0,
-          "at_risk": 2712
+          "at_risk": 2301
         },
         {
-          "month": 1.4,
-          "survival_prob": 0.9834,
-          "at_risk": 2669
+          "month": 1.6,
+          "survival_prob": 0.9844,
+          "at_risk": 2267
         },
         {
-          "month": 2.7,
-          "survival_prob": 0.9712,
-          "at_risk": 2639
+          "month": 2.8,
+          "survival_prob": 0.9709,
+          "at_risk": 2237
         },
         {
-          "month": 3.8,
-          "survival_prob": 0.9605,
-          "at_risk": 2609
+          "month": 4.1,
+          "survival_prob": 0.9613,
+          "at_risk": 2215
         },
         {
-          "month": 4.9,
-          "survival_prob": 0.9469,
-          "at_risk": 2572
+          "month": 5.3,
+          "survival_prob": 0.9522,
+          "at_risk": 2193
         },
         {
-          "month": 6.1,
-          "survival_prob": 0.9344,
-          "at_risk": 2538
+          "month": 6.5,
+          "survival_prob": 0.9369,
+          "at_risk": 2131
         },
         {
-          "month": 7.1,
-          "survival_prob": 0.9254,
-          "at_risk": 2438
+          "month": 7.7,
+          "survival_prob": 0.9235,
+          "at_risk": 2023
         },
         {
-          "month": 8.3,
-          "survival_prob": 0.9133,
-          "at_risk": 2308
+          "month": 8.9,
+          "survival_prob": 0.9113,
+          "at_risk": 1914
         },
         {
-          "month": 9.4,
-          "survival_prob": 0.8991,
-          "at_risk": 2188
-        },
-        {
-          "month": 10.4,
-          "survival_prob": 0.8882,
-          "at_risk": 2086
+          "month": 10.1,
+          "survival_prob": 0.8966,
+          "at_risk": 1807
         },
         {
           "month": 11.6,
-          "survival_prob": 0.8777,
-          "at_risk": 1965
+          "survival_prob": 0.8869,
+          "at_risk": 1698
         },
         {
-          "month": 12.7,
-          "survival_prob": 0.8639,
-          "at_risk": 1840
+          "month": 13.2,
+          "survival_prob": 0.869,
+          "at_risk": 1548
         },
         {
-          "month": 13.7,
-          "survival_prob": 0.8523,
-          "at_risk": 1736
+          "month": 14.6,
+          "survival_prob": 0.8562,
+          "at_risk": 1447
         },
         {
-          "month": 15.3,
-          "survival_prob": 0.8421,
-          "at_risk": 1591
+          "month": 15.8,
+          "survival_prob": 0.8402,
+          "at_risk": 1343
         },
         {
-          "month": 16.7,
-          "survival_prob": 0.8251,
-          "at_risk": 1473
+          "month": 17.0,
+          "survival_prob": 0.8272,
+          "at_risk": 1246
         },
         {
-          "month": 18.2,
-          "survival_prob": 0.8145,
-          "at_risk": 1346
+          "month": 18.4,
+          "survival_prob": 0.81,
+          "at_risk": 1148
         },
         {
-          "month": 19.6,
-          "survival_prob": 0.8057,
-          "at_risk": 1221
+          "month": 19.8,
+          "survival_prob": 0.7896,
+          "at_risk": 1037
         },
         {
-          "month": 21.1,
-          "survival_prob": 0.7904,
-          "at_risk": 1097
+          "month": 21.0,
+          "survival_prob": 0.7776,
+          "at_risk": 958
         },
         {
-          "month": 22.7,
-          "survival_prob": 0.7797,
-          "at_risk": 972
+          "month": 22.4,
+          "survival_prob": 0.7622,
+          "at_risk": 853
         },
         {
-          "month": 24.8,
-          "survival_prob": 0.7656,
-          "at_risk": 810
+          "month": 23.7,
+          "survival_prob": 0.7463,
+          "at_risk": 764
         },
         {
-          "month": 26.4,
-          "survival_prob": 0.7502,
-          "at_risk": 685
+          "month": 25.6,
+          "survival_prob": 0.7271,
+          "at_risk": 634
         },
         {
-          "month": 28.6,
-          "survival_prob": 0.736,
-          "at_risk": 511
+          "month": 27.3,
+          "survival_prob": 0.7042,
+          "at_risk": 518
         },
         {
-          "month": 31.5,
-          "survival_prob": 0.7063,
-          "at_risk": 314
+          "month": 29.3,
+          "survival_prob": 0.6743,
+          "at_risk": 389
         },
         {
-          "month": 35.8,
-          "survival_prob": 0.5954,
-          "at_risk": 17
+          "month": 31.6,
+          "survival_prob": 0.6451,
+          "at_risk": 255
+        },
+        {
+          "month": 34.7,
+          "survival_prob": 0.5875,
+          "at_risk": 83
         }
       ]
     }
   },
-  "causal_uplift": {
-    "selected_model": "x_learner",
-    "t_learner_auuc": 7.851,
-    "x_learner_auuc": 8.178,
-    "overall_ate_pct": 11.67,
-    "qini_curve": [
-      {
-        "pct_targeted": 0,
-        "model_uplift": 0.0,
-        "random_uplift": 0.0
-      },
-      {
-        "pct_targeted": 10,
-        "model_uplift": 2.31,
-        "random_uplift": 1.17
-      },
-      {
-        "pct_targeted": 20,
-        "model_uplift": 4.94,
-        "random_uplift": 2.33
-      },
-      {
-        "pct_targeted": 30,
-        "model_uplift": 6.62,
-        "random_uplift": 3.5
-      },
-      {
-        "pct_targeted": 40,
-        "model_uplift": 7.85,
-        "random_uplift": 4.67
-      },
-      {
-        "pct_targeted": 50,
-        "model_uplift": 9.49,
-        "random_uplift": 5.83
-      },
-      {
-        "pct_targeted": 60,
-        "model_uplift": 10.64,
-        "random_uplift": 7.0
-      },
-      {
-        "pct_targeted": 70,
-        "model_uplift": 11.06,
-        "random_uplift": 8.17
-      },
-      {
-        "pct_targeted": 80,
-        "model_uplift": 11.45,
-        "random_uplift": 9.33
-      },
-      {
-        "pct_targeted": 90,
-        "model_uplift": 11.59,
-        "random_uplift": 10.5
-      },
-      {
-        "pct_targeted": 100,
-        "model_uplift": 11.67,
-        "random_uplift": 11.67
-      }
-    ],
-    "segment_counts": {
-      "Persuadable": 1613,
-      "Sure Thing": 1243,
-      "Lost Cause": 1,
-      "Sleeping Dog": 143
+  "segmentation": {
+    "kmeans_k": 4,
+    "silhouette_score": 0.1551,
+    "risk_tier_counts": {
+      "Critical": 135,
+      "High": 202,
+      "Moderate": 523,
+      "Low": 2140
     }
   }
 }

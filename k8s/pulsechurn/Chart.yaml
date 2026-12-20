@@ -1,0 +1,6 @@
+apiVersion: v2
+name: pulsechurn
+description: Production Helm chart for PulseChurn Survival Analysis & Churn Intelligence Platform
+type: application
+version: 2.0.0
+appVersion: "2.0.0"
