@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.ml.pipeline import (
     assign_risk_tier,
     ensure_loaded,
+    evaluate_challenger_gate,
     explain_customer_shap,
     score_batch_rows,
     simulate_revenue_threshold,
@@ -149,3 +150,8 @@ def retrain():
     card = train_and_save()
     ensure_loaded(force=True)
     return card
+
+
+@router.post("/retrain/challenger", tags=["ml"])
+def run_challenger_gate(seed: int = 99):
+    return evaluate_challenger_gate(seed=seed)
