@@ -312,3 +312,34 @@ def simulate_revenue_threshold(threshold: float, save_rate: float = 0.35, outrea
         "expected_arr_saved": arr_saved,
         "net_arr_impact": round(arr_saved - outreach_spend, 2),
     }
+
+
+def evaluate_challenger_gate(seed: int = 99, max_brier_regression: float = 0.015) -> dict[str, Any]:
+    """Train a Challenger candidate and compare against the active Champion before promotion."""
+    _, champion_card = ensure_loaded()
+    champ_auc = float(champion_card["churn_classifier"]["cv_roc_auc"])
+    champ_brier = float(champion_card["churn_classifier"]["calibrated_brier"])
+
+    ds = generate_saas_cohort(n_samples=3000, seed=seed)
+    X, y = ds["X"], ds["y_churn"]
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=seed)
+    challenger = CalibratedClassifierCV(
+        HistGradientBoostingClassifier(max_depth=5, learning_rate=0.06, max_iter=150, random_state=seed),
+        method="isotonic",
+        cv=5,
+    )
+    oof = cross_val_predict(challenger, X, y, cv=cv, method="predict_proba")[:, 1]
+    chal_auc = round(float(roc_auc_score(y, oof)), 4)
+    chal_brier = round(float(brier_score_loss(y, oof)), 4)
+
+    auc_delta = round(chal_auc - champ_auc, 4)
+    brier_delta = round(chal_brier - champ_brier, 4)
+    promoted = bool(chal_auc >= champ_auc - 0.01 and brier_delta <= max_brier_regression)
+
+    return {
+        "promoted": promoted,
+        "decision": "PROMOTED_TO_CHAMPION" if promoted else "BLOCKED_BY_QUALITY_GATE",
+        "champion": {"cv_roc_auc": champ_auc, "calibrated_brier": champ_brier, "version": champion_card["model_version"]},
+        "challenger": {"cv_roc_auc": chal_auc, "calibrated_brier": chal_brier, "seed": seed},
+        "deltas": {"roc_auc_delta": auc_delta, "brier_delta": brier_delta},
+    }
