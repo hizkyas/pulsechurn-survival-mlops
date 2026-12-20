@@ -14,6 +14,7 @@ from app.ml.pipeline import (
     simulate_revenue_threshold,
     train_and_save,
 )
+from app.ml.survival import predict_individual_survival_curve
 
 router = APIRouter(prefix="/api/v1")
 
@@ -61,7 +62,10 @@ def explain_customer(idx: int):
     bundle, _ = ensure_loaded()
     if idx < 0 or idx >= len(bundle["customers"]):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customer index out of range.")
-    return explain_customer_shap(idx)
+    c = bundle["customers"][idx]
+    shap = explain_customer_shap(idx)
+    surv = predict_individual_survival_curve(c["churn_prob"], is_annual=(c["contract"] == "Annual"))
+    return {**shap, "individual_survival": surv}
 
 
 @router.post("/predict", tags=["ml"])
@@ -89,6 +93,7 @@ def predict_customer(payload: CustomerPredictReq):
     is_anomaly = bool(bundle["iso_forest"].predict(xs)[0] == -1)
     arr = round(payload.monthly_spend * 12.0, 2)
 
+    surv = predict_individual_survival_curve(churn_prob, is_annual=payload.is_annual_contract)
     return {
         "churn_probability": round(churn_prob, 4),
         "ci_low": round(max(0.0, churn_prob - margin), 4),
@@ -98,6 +103,7 @@ def predict_customer(payload: CustomerPredictReq):
         "is_anomaly": is_anomaly,
         "annual_value": arr,
         "arr_at_risk": round(arr * churn_prob, 2),
+        "individual_survival": surv,
     }
 
 
