@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: pulsechurn-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: CORS_ORIGINS
+        value: "*"

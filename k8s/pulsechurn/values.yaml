@@ -1,0 +1,7 @@
+backend:
+  image: ghcr.io/hizkyas/pulsechurn-survival-mlops-backend:main
+  replicas: 2
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 65
+  port: 8000
