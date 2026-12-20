@@ -1,11 +1,15 @@
 import csv
 import io
+import secrets
 
 import numpy as np
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from pydantic import BaseModel, Field, HttpUrl
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.db.models import BatchAuditRun, WebhookEndpoint, get_db
 from app.ml.pipeline import (
     assign_risk_tier,
     ensure_loaded,
@@ -16,6 +20,7 @@ from app.ml.pipeline import (
     train_and_save,
 )
 from app.ml.survival import predict_individual_survival_curve
+from app.services.webhooks import dispatch_churn_alert
 
 router = APIRouter(prefix="/api/v1")
 
@@ -35,6 +40,10 @@ class ThresholdSimReq(BaseModel):
     threshold: float = Field(default=0.40, ge=0.05, le=0.95)
     save_rate: float = Field(default=0.35, ge=0.05, le=0.95)
     outreach_cost: float = Field(default=45.0, ge=5, le=2000)
+
+
+class WebhookCreateReq(BaseModel):
+    url: HttpUrl
 
 
 @router.get("/health", tags=["system"])
@@ -118,7 +127,7 @@ def threshold_simulation(payload: ThresholdSimReq):
 
 
 @router.post("/batch-score", tags=["ml"])
-async def batch_score_csv(file: UploadFile = File(...)):
+async def batch_score_csv(file: UploadFile = File(...), db: Session = Depends(get_db)):
     raw = (await file.read()).decode("utf-8", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
     required = [
@@ -142,7 +151,60 @@ async def batch_score_csv(file: UploadFile = File(...)):
             )
     if not rows:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV contains no data rows.")
-    return score_batch_rows(rows)
+    res = score_batch_rows(rows)
+
+    drift_cnt = sum(1 for d in res["drift_report"] if d["drift_detected"])
+    crit_cnt = sum(1 for p in res["predictions"] if p["risk_tier"] == "Critical")
+    run = BatchAuditRun(
+        filename=file.filename or "batch.csv",
+        scored_count=res["scored_count"],
+        total_arr_at_risk=res["total_arr_at_risk"],
+        drift_features_count=drift_cnt,
+        critical_accounts_count=crit_cnt,
+    )
+    db.add(run)
+    db.commit()
+
+    if drift_cnt > 0 or crit_cnt > 0:
+        dispatch_churn_alert(
+            db,
+            "batch.risk_or_drift_detected",
+            {"batch_id": run.id, "drift_features": drift_cnt, "critical_accounts": crit_cnt},
+        )
+    return {**res, "batch_id": run.id}
+
+
+@router.get("/history", tags=["ml"])
+def list_batch_history(db: Session = Depends(get_db)):
+    rows = db.scalars(select(BatchAuditRun).order_by(BatchAuditRun.created_at.desc()).limit(25)).all()
+    return [
+        {
+            "id": r.id,
+            "filename": r.filename,
+            "scored_count": r.scored_count,
+            "total_arr_at_risk": r.total_arr_at_risk,
+            "drift_features_count": r.drift_features_count,
+            "critical_accounts_count": r.critical_accounts_count,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/webhooks", tags=["alerts"])
+def list_webhooks(db: Session = Depends(get_db)):
+    rows = db.scalars(select(WebhookEndpoint).order_by(WebhookEndpoint.created_at.desc())).all()
+    return [{"id": w.id, "url": w.url, "is_active": w.is_active, "secret_preview": f"{w.secret[:6]}..."} for w in rows]
+
+
+@router.post("/webhooks", status_code=status.HTTP_201_CREATED, tags=["alerts"])
+def create_webhook(payload: WebhookCreateReq, db: Session = Depends(get_db)):
+    secret = secrets.token_hex(24)
+    wh = WebhookEndpoint(url=str(payload.url), secret=secret, events=["batch.risk_or_drift_detected"])
+    db.add(wh)
+    db.commit()
+    db.refresh(wh)
+    return {"id": wh.id, "url": wh.url, "secret": secret, "is_active": wh.is_active}
 
 
 @router.post("/retrain", tags=["ml"])
