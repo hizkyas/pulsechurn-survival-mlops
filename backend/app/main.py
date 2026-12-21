@@ -13,6 +13,8 @@ from app.ml.pipeline import ensure_loaded
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings = get_settings()
+    settings.validate_runtime_settings()
     Base.metadata.create_all(bind=engine)
     ensure_loaded()
     yield

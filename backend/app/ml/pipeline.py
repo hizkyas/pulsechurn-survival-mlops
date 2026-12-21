@@ -11,22 +11,25 @@ from typing import Any
 
 import joblib
 import numpy as np
+import sklearn
 from scipy.stats import ks_2samp
 from sklearn.calibration import CalibratedClassifierCV, calibration_curve
 from sklearn.cluster import KMeans
 from sklearn.ensemble import HistGradientBoostingClassifier, IsolationForest, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score, brier_score_loss, roc_auc_score, silhouette_score
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
+from app.core.config import get_settings
 from app.ml.dataset import FEATURE_NAMES, generate_saas_cohort
 from app.ml.survival import build_survival_analysis
 
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "artifacts"
 BUNDLE_PATH = ARTIFACTS_DIR / "pulsechurn_bundle.joblib"
 CARD_PATH = ARTIFACTS_DIR / "model_card.json"
+BUNDLE_VERSION = "pc-ml-v2.1.0"
 
 _lock = threading.Lock()
 _cache: tuple[dict[str, Any], dict[str, Any]] | None = None
@@ -54,6 +57,21 @@ def train_and_save() -> dict[str, Any]:
     ds = generate_saas_cohort(n_samples=3000, seed=42)
     X, y = ds["X"], ds["y_churn"]
     durations, events = ds["duration_months"], ds["event_observed"]
+    cids = np.array(ds["customer_ids"])
+
+    # Held-out stratified split so all preprocessing, calibration, and clustering fit on train only
+    (
+        X_train,
+        X_test,
+        y_train,
+        y_test,
+        _dur_train,
+        _dur_test,
+        _ev_train,
+        _ev_test,
+        _cid_train,
+        _cid_test,
+    ) = train_test_split(X, y, durations, events, cids, test_size=0.20, stratify=y, random_state=42)
 
     cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
     candidates = {
@@ -68,10 +86,10 @@ def train_and_save() -> dict[str, Any]:
     best_oof_probs = None
 
     for name, model in candidates.items():
-        oof = cross_val_predict(model, X, y, cv=cv, method="predict_proba")[:, 1]
-        auc = float(roc_auc_score(y, oof))
-        pr_auc = float(average_precision_score(y, oof))
-        brier = float(brier_score_loss(y, oof))
+        oof = cross_val_predict(model, X_train, y_train, cv=cv, method="predict_proba")[:, 1]
+        auc = float(roc_auc_score(y_train, oof))
+        pr_auc = float(average_precision_score(y_train, oof))
+        brier = float(brier_score_loss(y_train, oof))
         comparison.append(
             {"model": name, "cv_roc_auc": round(auc, 4), "cv_pr_auc": round(pr_auc, 4), "brier_score": round(brier, 4)}
         )
@@ -80,40 +98,50 @@ def train_and_save() -> dict[str, Any]:
             best_name = name
             best_oof_probs = oof
 
-    # Isotonic Calibration
+    # Isotonic Calibration fit strictly on training split
     calibrated = CalibratedClassifierCV(candidates[best_name], method="isotonic", cv=5)
-    cal_oof = cross_val_predict(calibrated, X, y, cv=cv, method="predict_proba")[:, 1]
-    cal_brier = float(brier_score_loss(y, cal_oof))
-    calibrated.fit(X, y)
+    cal_oof = cross_val_predict(calibrated, X_train, y_train, cv=cv, method="predict_proba")[:, 1]
+    cal_brier = float(brier_score_loss(y_train, cal_oof))
+    calibrated.fit(X_train, y_train)
 
-    conformal_margin = _compute_conformal_margin(cal_oof, y, alpha=0.10)
+    test_probs = calibrated.predict_proba(X_test)[:, 1]
+    test_auc = float(roc_auc_score(y_test, test_probs))
+    test_pr_auc = float(average_precision_score(y_test, test_probs))
+    test_brier = float(brier_score_loss(y_test, test_probs))
 
-    prob_true, prob_pred = calibration_curve(y, cal_oof, n_bins=8, strategy="uniform")
+    conformal_margin = _compute_conformal_margin(cal_oof, y_train, alpha=0.10)
+
+    prob_true, prob_pred = calibration_curve(y_train, cal_oof, n_bins=8, strategy="uniform")
     cal_curve = [
         {"predicted": round(float(p), 3), "observed": round(float(t), 3)}
         for t, p in zip(prob_true, prob_pred)
     ]
 
-    # Survival Analysis + Hazard Ratios
-    survival_summary = build_survival_analysis(X, durations, events, cal_oof)
+    # Survival Analysis + Hazard Ratios (using full-cohort OOF/holdout-safe predictions)
+    all_probs = calibrated.predict_proba(X)[:, 1]
+    survival_summary = build_survival_analysis(X, durations, events, all_probs)
 
-    # Unsupervised Cohort Clustering (KMeans k=4) & Anomaly Detection (IsolationForest)
+    # Unsupervised Cohort Clustering (KMeans k=4) & Anomaly Detection fit on train split only
     scaler = StandardScaler()
-    Xs = scaler.fit_transform(X)
-    kmeans = KMeans(n_clusters=4, n_init=15, random_state=42).fit(Xs)
-    sil_score = round(float(silhouette_score(Xs, kmeans.labels_)), 4)
-    iso = IsolationForest(n_estimators=150, contamination=0.05, random_state=42).fit(Xs)
+    Xs_train = scaler.fit_transform(X_train)
+    kmeans = KMeans(n_clusters=4, n_init=15, random_state=42).fit(Xs_train)
+    sil_score = round(float(silhouette_score(Xs_train, kmeans.labels_)), 4)
+    iso = IsolationForest(n_estimators=150, contamination=0.05, random_state=42).fit(Xs_train)
 
-    tiers = [assign_risk_tier(float(p)) for p in cal_oof]
+    tiers = [assign_risk_tier(float(p)) for p in all_probs]
     tier_counts = {t: tiers.count(t) for t in ("Critical", "High", "Moderate", "Low")}
 
     arr = X[:, 1] * 12.0
     total_arr = float(np.sum(arr))
-    expected_arr_at_risk = float(np.sum(arr * cal_oof))
+    expected_arr_at_risk = float(np.sum(arr * all_probs))
+
+    Xs_all = scaler.transform(X)
+    all_clusters = kmeans.predict(Xs_all)
+    all_anomalies = iso.predict(Xs_all) == -1
 
     customers = []
     for i in range(150):
-        p = float(cal_oof[i])
+        p = float(all_probs[i])
         annual_val = round(float(arr[i]), 2)
         customers.append(
             {
@@ -129,22 +157,26 @@ def train_and_save() -> dict[str, Any]:
                 "ci_low": round(max(0.0, p - conformal_margin), 4),
                 "ci_high": round(min(1.0, p + conformal_margin), 4),
                 "risk_tier": tiers[i],
-                "cluster_id": int(kmeans.labels_[i]),
-                "is_anomaly": bool(iso.predict(Xs[i : i + 1])[0] == -1),
+                "cluster_id": int(all_clusters[i]),
+                "is_anomaly": bool(all_anomalies[i]),
                 "annual_value": annual_val,
                 "arr_at_risk": round(annual_val * p, 2),
             }
         )
 
     bundle = {
-        "version": "pc-ml-v2.0.0",
+        "version": BUNDLE_VERSION,
         "trained_at": datetime.now(timezone.utc).isoformat(),
+        "sklearn_version": sklearn.__version__,
+        "feature_names": list(FEATURE_NAMES),
+        "split_strategy": "stratified_80_20_train_test",
+        "synthetic_data": True,
         "churn_model": calibrated,
         "scaler": scaler,
         "kmeans": kmeans,
         "iso_forest": iso,
         "conformal_margin_90": conformal_margin,
-        "X_ref": X,
+        "X_ref": X_train,
         "cal_probs_ref": cal_oof,
         "customers": customers,
     }
@@ -155,6 +187,12 @@ def train_and_save() -> dict[str, Any]:
         "model_version": bundle["version"],
         "trained_at": bundle["trained_at"],
         "artifact_sha256": sha256,
+        "sklearn_version": sklearn.__version__,
+        "feature_names": list(FEATURE_NAMES),
+        "split_strategy": "stratified_80_20_train_test",
+        "synthetic_data": True,
+        "train_size": int(len(X_train)),
+        "test_size": int(len(X_test)),
         "cohort_size": int(len(X)),
         "churn_rate_pct": round(float(np.mean(y) * 100.0), 2),
         "total_cohort_arr": round(total_arr, 2),
@@ -164,9 +202,12 @@ def train_and_save() -> dict[str, Any]:
             "selected_model": best_name,
             "calibration_method": "isotonic",
             "cv_roc_auc": round(best_auc, 4),
-            "cv_pr_auc": round(float(average_precision_score(y, cal_oof)), 4),
-            "raw_brier": round(float(brier_score_loss(y, best_oof_probs)), 4),
+            "cv_pr_auc": round(float(average_precision_score(y_train, cal_oof)), 4),
+            "raw_brier": round(float(brier_score_loss(y_train, best_oof_probs)), 4),
             "calibrated_brier": round(cal_brier, 4),
+            "test_roc_auc": round(test_auc, 4),
+            "test_pr_auc": round(test_pr_auc, 4),
+            "test_brier": round(test_brier, 4),
             "model_comparison": comparison,
             "calibration_curve": cal_curve,
         },
@@ -181,6 +222,15 @@ def train_and_save() -> dict[str, Any]:
     return card
 
 
+def _is_bundle_compatible(bundle: dict[str, Any]) -> bool:
+    return (
+        bundle.get("version") == BUNDLE_VERSION
+        and bundle.get("feature_names") == list(FEATURE_NAMES)
+        and "churn_model" in bundle
+        and "scaler" in bundle
+    )
+
+
 def ensure_loaded(force: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
     global _cache
     with _lock:
@@ -191,7 +241,11 @@ def ensure_loaded(force: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
             bundle = joblib.load(BUNDLE_PATH)
         else:
             bundle = joblib.load(BUNDLE_PATH)
-            card = json.loads(CARD_PATH.read_text(encoding="utf-8"))
+            if not _is_bundle_compatible(bundle):
+                card = train_and_save()
+                bundle = joblib.load(BUNDLE_PATH)
+            else:
+                card = json.loads(CARD_PATH.read_text(encoding="utf-8"))
         _cache = (bundle, card)
         return _cache
 
@@ -238,10 +292,24 @@ def explain_customer_shap(customer_idx: int) -> dict[str, Any]:
     }
 
 
-def score_batch_rows(rows: list[list[float]]) -> dict[str, Any]:
+def score_batch_rows(
+    rows: list[list[float]],
+    *,
+    p_value_threshold: float | None = None,
+    ks_stat_threshold: float | None = None,
+) -> dict[str, Any]:
     """Batch-score customer feature matrices with calibrated probabilities, conformal bands & drift."""
+    settings = get_settings()
+    p_thresh = settings.drift_p_value_threshold if p_value_threshold is None else p_value_threshold
+    ks_thresh = settings.drift_ks_stat_threshold if ks_stat_threshold is None else ks_stat_threshold
+
     bundle, _ = ensure_loaded()
     X_batch = np.array(rows, dtype=float)
+    if X_batch.ndim != 2 or X_batch.shape[1] != len(FEATURE_NAMES):
+        raise ValueError(f"Expected {len(FEATURE_NAMES)} features per row.")
+    if not np.all(np.isfinite(X_batch)):
+        raise ValueError("Batch contains NaN or infinite values.")
+
     X_ref = bundle["X_ref"]
     probs = bundle["churn_model"].predict_proba(X_batch)[:, 1]
     margin = float(bundle["conformal_margin_90"])
@@ -250,6 +318,7 @@ def score_batch_rows(rows: list[list[float]]) -> dict[str, Any]:
     anomalies = bundle["iso_forest"].predict(Xs) == -1
 
     # Compute 2-sample Kolmogorov-Smirnov drift test per feature vs training baseline
+    sample_sufficient = len(X_batch) >= 5
     drift = []
     for idx, fname in enumerate(FEATURE_NAMES):
         stat, pval = ks_2samp(X_ref[:, idx], X_batch[:, idx])
@@ -258,7 +327,8 @@ def score_batch_rows(rows: list[list[float]]) -> dict[str, Any]:
                 "feature": fname,
                 "ks_stat": round(float(stat), 4),
                 "p_value": round(float(pval), 4),
-                "drift_detected": bool(pval < 0.05 and stat >= 0.15),
+                "sample_size_sufficient": sample_sufficient,
+                "drift_detected": bool(sample_sufficient and pval < p_thresh and stat >= ks_thresh),
             }
         )
 

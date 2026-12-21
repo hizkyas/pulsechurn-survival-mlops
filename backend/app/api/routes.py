@@ -1,11 +1,13 @@
 import csv
+import hmac
 import io
+import math
 import secrets
 
 import numpy as np
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field, HttpUrl
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -46,10 +48,41 @@ class WebhookCreateReq(BaseModel):
     url: HttpUrl
 
 
-@router.get("/health", tags=["system"])
-def health():
+def _require_admin(
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+    authorization: str | None = Header(default=None),
+) -> None:
     settings = get_settings()
-    return {"status": "ok", "service": settings.app_name, "version": settings.app_version}
+    expected = settings.admin_api_key.strip()
+    if not expected:
+        if settings.environment.lower() == "production":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Admin API key is not configured.",
+            )
+        return
+    provided = x_admin_key
+    if not provided and authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing admin credentials.",
+        )
+
+
+@router.get("/health", tags=["system"])
+def health(db: Session = Depends(get_db)):
+    settings = get_settings()
+    db.execute(text("SELECT 1"))
+    _, card = ensure_loaded()
+    return {
+        "status": "ok",
+        "service": settings.app_name,
+        "version": settings.app_version,
+        "database": "ok",
+        "model_version": card["model_version"],
+    }
 
 
 @router.get("/model-card", tags=["ml"])
@@ -128,7 +161,16 @@ def threshold_simulation(payload: ThresholdSimReq):
 
 @router.post("/batch-score", tags=["ml"])
 async def batch_score_csv(file: UploadFile = File(...), db: Session = Depends(get_db)):
-    raw = (await file.read()).decode("utf-8", errors="replace")
+    settings = get_settings()
+    content = await file.read()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded CSV is empty.")
+    if len(content) > settings.max_batch_upload_bytes:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail=f"CSV exceeds {settings.max_batch_upload_bytes // (1024 * 1024)} MB limit.",
+        )
+    raw = content.decode("utf-8", errors="replace")
     reader = csv.DictReader(io.StringIO(raw))
     required = [
         "tenure_months",
@@ -141,14 +183,33 @@ async def batch_score_csv(file: UploadFile = File(...), db: Session = Depends(ge
         "auto_renew",
     ]
     rows: list[list[float]] = []
-    for row in reader:
-        try:
-            rows.append([float(row[col]) for col in required])
-        except (KeyError, ValueError) as exc:
+    for row_idx, row in enumerate(reader, start=1):
+        if row_idx > settings.max_batch_rows:
             raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid or missing CSV column ({exc}). Required: {', '.join(required)}",
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"CSV exceeds {settings.max_batch_rows} row limit.",
             )
+        parsed_row: list[float] = []
+        for col in required:
+            if col not in row or row[col] is None or not str(row[col]).strip():
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Missing or empty value for '{col}' at row {row_idx}.",
+                )
+            try:
+                val = float(row[col])
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Non-numeric value for '{col}' at row {row_idx} ({exc}).",
+                )
+            if not math.isfinite(val):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Non-finite value (NaN/Inf) for '{col}' at row {row_idx}.",
+                )
+            parsed_row.append(val)
+        rows.append(parsed_row)
     if not rows:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="CSV contains no data rows.")
     res = score_batch_rows(rows)
@@ -191,13 +252,13 @@ def list_batch_history(db: Session = Depends(get_db)):
     ]
 
 
-@router.get("/webhooks", tags=["alerts"])
+@router.get("/webhooks", tags=["alerts"], dependencies=[Depends(_require_admin)])
 def list_webhooks(db: Session = Depends(get_db)):
     rows = db.scalars(select(WebhookEndpoint).order_by(WebhookEndpoint.created_at.desc())).all()
     return [{"id": w.id, "url": w.url, "is_active": w.is_active, "secret_preview": f"{w.secret[:6]}..."} for w in rows]
 
 
-@router.post("/webhooks", status_code=status.HTTP_201_CREATED, tags=["alerts"])
+@router.post("/webhooks", status_code=status.HTTP_201_CREATED, tags=["alerts"], dependencies=[Depends(_require_admin)])
 def create_webhook(payload: WebhookCreateReq, db: Session = Depends(get_db)):
     secret = secrets.token_hex(24)
     wh = WebhookEndpoint(url=str(payload.url), secret=secret, events=["batch.risk_or_drift_detected"])
@@ -207,13 +268,13 @@ def create_webhook(payload: WebhookCreateReq, db: Session = Depends(get_db)):
     return {"id": wh.id, "url": wh.url, "secret": secret, "is_active": wh.is_active}
 
 
-@router.post("/retrain", tags=["ml"])
+@router.post("/retrain", tags=["ml"], dependencies=[Depends(_require_admin)])
 def retrain():
     card = train_and_save()
     ensure_loaded(force=True)
     return card
 
 
-@router.post("/retrain/challenger", tags=["ml"])
+@router.post("/retrain/challenger", tags=["ml"], dependencies=[Depends(_require_admin)])
 def run_challenger_gate(seed: int = 99):
     return evaluate_challenger_gate(seed=seed)
